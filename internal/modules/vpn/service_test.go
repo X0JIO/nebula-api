@@ -11,6 +11,7 @@ import (
 
 	"github.com/X0JIO/nebula-api/internal/modules/vpn/generator"
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
+	"github.com/X0JIO/nebula-api/internal/shared/apperrors"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -32,6 +33,16 @@ type mockVPNRepository struct {
 		pgtype.UUID,
 		pgtype.UUID,
 	) (db.VpnDevice, error)
+
+	getActiveVPNEntitlementFn func(
+		context.Context,
+		string,
+	) (db.VpnEntitlement, error)
+
+	countActiveVPNDevicesFn func(
+		context.Context,
+		string,
+	) (int64, error)
 
 	getVPNDeviceFunc func(
 		ctx context.Context,
@@ -158,6 +169,36 @@ func (m *mockVPNRepository) GetVPNDevice(
 		VpnUserID: vpnUserID,
 		Name:      "test-device",
 	}, nil
+}
+
+func (m *mockVPNRepository) GetActiveVPNEntitlement(
+	ctx context.Context,
+	userID string,
+) (db.VpnEntitlement, error) {
+
+	if m.getActiveVPNEntitlementFn != nil {
+		return m.getActiveVPNEntitlementFn(ctx, userID)
+	}
+
+	return db.VpnEntitlement{
+		ID:         pgtype.UUID{Bytes: [16]byte{4}, Valid: true},
+		UserID:     testVPNUser().UserID,
+		Plan:       "pro",
+		Status:     "active",
+		MaxDevices: 5,
+	}, nil
+}
+
+func (m *mockVPNRepository) CountActiveVPNDevices(
+	ctx context.Context,
+	userID string,
+) (int64, error) {
+
+	if m.countActiveVPNDevicesFn != nil {
+		return m.countActiveVPNDevicesFn(ctx, userID)
+	}
+
+	return 0, nil
 }
 
 func (m *mockVPNRepository) GetVPNUserBySubscription(
@@ -301,6 +342,16 @@ func (m *mockVPNProvisioner) Add(
 	return m.err
 }
 
+type mockVPNReconciler struct {
+	err   error
+	calls int
+}
+
+func (m *mockVPNReconciler) Sync(ctx context.Context) error {
+	m.calls++
+	return m.err
+}
+
 func (m *mockVPNRepository) CreateVPNDevice(
 	ctx context.Context,
 	params db.CreateVPNDeviceParams,
@@ -372,6 +423,7 @@ func testServer() generator.ServerEndpoint {
 func testVPNUser() db.VpnUser {
 	return db.VpnUser{
 		ID:                pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+		UserID:            pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
 		Uuid:              "11111111-1111-1111-1111-111111111111",
 		PrivateKey:        "private-key",
 		PublicKey:         "server-public-key",
@@ -384,6 +436,266 @@ func testDBServer() db.VpnServer {
 	return db.VpnServer{
 		Host: "vpn.example.com",
 		Port: 8443,
+	}
+}
+
+func TestProvisionCreatesConfigAndSyncsXray(t *testing.T) {
+	repo := &mockVPNRepository{
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			return testVPNUser(), nil
+		},
+
+		getVPNDeviceFn: func(
+			ctx context.Context,
+			id pgtype.UUID,
+			vpnUserID pgtype.UUID,
+		) (db.VpnDevice, error) {
+			return db.VpnDevice{
+				ID:        id,
+				VpnUserID: vpnUserID,
+				Name:      "test-device",
+			}, nil
+		},
+
+		saveVPNConfigFn: func(
+			ctx context.Context,
+			params db.SaveVPNConfigParams,
+		) (db.VpnConfig, error) {
+			return db.VpnConfig{
+				ID:       pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+				Protocol: params.Protocol,
+				Config:   "vless://client-config",
+			}, nil
+		},
+	}
+
+	serverRepo := &mockVPNServerRepository{
+		server: testDBServer(),
+	}
+
+	reconciler := &mockVPNReconciler{}
+
+	service := &Service{
+		repo:       repo,
+		serverRepo: serverRepo,
+		provision:  &mockVPNProvisioner{},
+		reconciler: reconciler,
+		users:      &mockVPNUserProvider{},
+	}
+
+	resp, err := service.Provision(
+		context.Background(),
+		"11111111-1111-1111-1111-111111111111",
+		ProvisionRequest{
+			DeviceID: testDeviceID,
+			Protocol: "vless",
+		},
+	)
+
+	if err != nil {
+		t.Fatalf("Provision() error = %v", err)
+	}
+
+	if resp == nil {
+		t.Fatal("Provision() returned nil response")
+	}
+
+	if resp.Protocol != "vless" {
+		t.Fatalf("protocol: want %q, got %q", "vless", resp.Protocol)
+	}
+
+	if resp.UUID != testVPNUser().Uuid {
+		t.Fatalf("uuid: want %q, got %q", testVPNUser().Uuid, resp.UUID)
+	}
+
+	if resp.PublicKey != testVPNUser().PublicKey {
+		t.Fatalf("public key: want %q, got %q", testVPNUser().PublicKey, resp.PublicKey)
+	}
+
+	if resp.ShortID != testVPNUser().ShortID {
+		t.Fatalf("short id: want %q, got %q", testVPNUser().ShortID, resp.ShortID)
+	}
+
+	if resp.SubscriptionToken != testVPNUser().SubscriptionToken {
+		t.Fatalf(
+			"subscription token: want %q, got %q",
+			testVPNUser().SubscriptionToken,
+			resp.SubscriptionToken,
+		)
+	}
+
+	if resp.Subscription != "/api/v1/subscription/"+testVPNUser().SubscriptionToken {
+		t.Fatalf("subscription url: %q", resp.Subscription)
+	}
+
+	if resp.Config == "" {
+		t.Fatal("Provision() returned empty config")
+	}
+
+	if repo.saveVPNConfigCalls != 1 {
+		t.Fatalf("SaveVPNConfig() calls: want 1, got %d", repo.saveVPNConfigCalls)
+	}
+
+	if reconciler.calls != 1 {
+		t.Fatalf("Sync() calls: want 1, got %d", reconciler.calls)
+	}
+}
+
+func TestProvisionDefaultsToVLESS(t *testing.T) {
+	createdDeviceID, err := parseUUID(testDeviceID)
+	if err != nil {
+		t.Fatalf("parse test device id: %v", err)
+	}
+
+	repo := &mockVPNRepository{
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			return testVPNUser(), nil
+		},
+		CreateVPNDeviceFunc: func(
+			ctx context.Context,
+			params db.CreateVPNDeviceParams,
+		) (db.VpnDevice, error) {
+			if params.Name != "Default device" {
+				t.Fatalf("device name: want %q, got %q", "Default device", params.Name)
+			}
+
+			if params.Platform != "unknown" {
+				t.Fatalf("device platform: want %q, got %q", "unknown", params.Platform)
+			}
+
+			return db.VpnDevice{
+				ID:        createdDeviceID,
+				VpnUserID: params.VpnUserID,
+				Name:      params.Name,
+				Platform:  params.Platform,
+			}, nil
+		},
+		saveVPNConfigFn: func(
+			ctx context.Context,
+			params db.SaveVPNConfigParams,
+		) (db.VpnConfig, error) {
+			if params.DeviceID != createdDeviceID {
+				t.Fatalf("device id was not propagated to config")
+			}
+
+			return db.VpnConfig{
+				ID:       pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+				Protocol: params.Protocol,
+				Config:   "vless://client-config",
+			}, nil
+		},
+	}
+
+	service := &Service{
+		repo:       repo,
+		serverRepo: &mockVPNServerRepository{server: testDBServer()},
+		provision:  &mockVPNProvisioner{},
+		reconciler: &mockVPNReconciler{},
+		users:      &mockVPNUserProvider{},
+	}
+
+	_, err = service.Provision(
+		context.Background(),
+		"11111111-1111-1111-1111-111111111111",
+		ProvisionRequest{
+			DeviceID: testDeviceID,
+		},
+	)
+
+	if err != nil {
+		t.Fatalf("Provision() error = %v", err)
+	}
+
+	if repo.lastSaveParams.Protocol != "vless" {
+		t.Fatalf("protocol: want %q, got %q", "vless", repo.lastSaveParams.Protocol)
+	}
+}
+
+func TestProvisionRequiresActiveVPNAccess(t *testing.T) {
+	repo := &mockVPNRepository{
+		getActiveVPNEntitlementFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnEntitlement, error) {
+			return db.VpnEntitlement{}, errors.New("not entitled")
+		},
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			t.Fatal("GetVPNUser() must not be called without vpn access")
+			return db.VpnUser{}, nil
+		},
+	}
+
+	service := &Service{
+		repo: repo,
+	}
+
+	_, err := service.Provision(
+		context.Background(),
+		"11111111-1111-1111-1111-111111111111",
+		ProvisionRequest{
+			Protocol: "vless",
+		},
+	)
+
+	if !errors.Is(err, apperrors.ErrVPNAccessRequired) {
+		t.Fatalf("Provision() error: want %v, got %v", apperrors.ErrVPNAccessRequired, err)
+	}
+}
+
+func TestProvisionEnforcesDeviceLimit(t *testing.T) {
+	repo := &mockVPNRepository{
+		getActiveVPNEntitlementFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnEntitlement, error) {
+			return db.VpnEntitlement{
+				MaxDevices: 1,
+			}, nil
+		},
+		countActiveVPNDevicesFn: func(
+			ctx context.Context,
+			userID string,
+		) (int64, error) {
+			return 1, nil
+		},
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			return testVPNUser(), nil
+		},
+		CreateVPNDeviceFunc: func(
+			context.Context,
+			db.CreateVPNDeviceParams,
+		) (db.VpnDevice, error) {
+			t.Fatal("CreateVPNDevice() must not be called after device limit")
+			return db.VpnDevice{}, nil
+		},
+	}
+
+	service := &Service{
+		repo: repo,
+	}
+
+	_, err := service.Provision(
+		context.Background(),
+		"11111111-1111-1111-1111-111111111111",
+		ProvisionRequest{
+			Protocol: "vless",
+		},
+	)
+
+	if !errors.Is(err, apperrors.ErrVPNDeviceLimit) {
+		t.Fatalf("Provision() error: want %v, got %v", apperrors.ErrVPNDeviceLimit, err)
 	}
 }
 
@@ -1123,8 +1435,11 @@ func TestRevokeDevice(t *testing.T) {
 		},
 	}
 
+	reconciler := &mockVPNReconciler{}
+
 	service := &Service{
-		repo: repo,
+		repo:       repo,
+		reconciler: reconciler,
 	}
 
 	err := service.RevokeDevice(
@@ -1144,6 +1459,10 @@ func TestRevokeDevice(t *testing.T) {
 		t.Fatal(
 			"RevokeVPNDevice() was not called",
 		)
+	}
+
+	if reconciler.calls != 1 {
+		t.Fatalf("Sync() calls: want 1, got %d", reconciler.calls)
 	}
 }
 
@@ -1195,8 +1514,11 @@ func TestDeleteDeviceRemovesConfigs(t *testing.T) {
 		},
 	}
 
+	reconciler := &mockVPNReconciler{}
+
 	service := &Service{
-		repo: repo,
+		repo:       repo,
+		reconciler: reconciler,
 	}
 
 	err := service.DeleteDevice(
@@ -1205,7 +1527,9 @@ func TestDeleteDeviceRemovesConfigs(t *testing.T) {
 		"03000000-0000-0000-0000-000000000000",
 	)
 
-	_ = err
+	if err != nil {
+		t.Fatalf("DeleteDevice() error = %v", err)
+	}
 
 	if !configDeleted {
 		t.Fatal("vpn configs were not deleted")
@@ -1213,5 +1537,65 @@ func TestDeleteDeviceRemovesConfigs(t *testing.T) {
 
 	if !deviceDeleted {
 		t.Fatal("device was not deleted")
+	}
+
+	if reconciler.calls != 1 {
+		t.Fatalf("Sync() calls: want 1, got %d", reconciler.calls)
+	}
+}
+
+func TestDeleteAccountSyncsXray(t *testing.T) {
+	configsDeleted := false
+	userDeleted := false
+
+	repo := &mockVPNRepository{
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			return testVPNUser(), nil
+		},
+		DeleteVPNConfigsByUserFunc: func(
+			ctx context.Context,
+			vpnUserID pgtype.UUID,
+		) error {
+			configsDeleted = true
+			return nil
+		},
+		DeleteVPNUserFunc: func(
+			ctx context.Context,
+			userID pgtype.UUID,
+		) error {
+			userDeleted = true
+			return nil
+		},
+	}
+
+	reconciler := &mockVPNReconciler{}
+
+	service := &Service{
+		repo:       repo,
+		reconciler: reconciler,
+	}
+
+	err := service.DeleteAccount(
+		context.Background(),
+		"11111111-1111-1111-1111-111111111111",
+	)
+
+	if err != nil {
+		t.Fatalf("DeleteAccount() error = %v", err)
+	}
+
+	if !configsDeleted {
+		t.Fatal("vpn configs were not deleted")
+	}
+
+	if !userDeleted {
+		t.Fatal("vpn user was not deleted")
+	}
+
+	if reconciler.calls != 1 {
+		t.Fatalf("Sync() calls: want 1, got %d", reconciler.calls)
 	}
 }

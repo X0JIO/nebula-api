@@ -204,6 +204,13 @@ func (q *Queries) ListVPNConfigs(ctx context.Context, vpnUserID pgtype.UUID) ([]
 const listVPNUsers = `-- name: ListVPNUsers :many
 SELECT id, user_id, uuid, private_key, public_key, short_id, subscription_token, created_at
 FROM vpn_users
+WHERE EXISTS (
+    SELECT 1
+    FROM vpn_configs
+    JOIN vpn_devices ON vpn_devices.id = vpn_configs.device_id
+    WHERE vpn_configs.vpn_user_id = vpn_users.id
+    AND vpn_devices.revoked = FALSE
+)
 `
 
 func (q *Queries) ListVPNUsers(ctx context.Context) ([]VpnUser, error) {

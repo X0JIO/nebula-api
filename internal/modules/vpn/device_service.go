@@ -20,6 +20,15 @@ func (s *Service) CreateDevice(
 	req CreateDeviceRequest,
 ) (*db.VpnDevice, error) {
 
+	entitlement, err := s.requireActiveVPNAccess(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.ensureDeviceSlot(ctx, userID, entitlement); err != nil {
+		return nil, err
+	}
+
 	vpnUser, err := s.repo.GetVPNUser(
 		ctx,
 		userID,
@@ -108,10 +117,20 @@ func (s *Service) DeleteDevice(
 				return err
 			}
 
-			return s.repo.DeleteVPNDevice(
+			if err := s.repo.DeleteVPNDevice(
 				ctx,
 				id,
-			)
+			); err != nil {
+				return err
+			}
+
+			if s.reconciler != nil {
+				if err := s.reconciler.Sync(ctx); err != nil {
+					return err
+				}
+			}
+
+			return nil
 		}
 	}
 
@@ -149,8 +168,18 @@ func (s *Service) RevokeDevice(
 		return err
 	}
 
-	return s.repo.RevokeVPNDevice(
+	if err := s.repo.RevokeVPNDevice(
 		ctx,
 		device.ID,
-	)
+	); err != nil {
+		return err
+	}
+
+	if s.reconciler != nil {
+		if err := s.reconciler.Sync(ctx); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

@@ -44,6 +44,38 @@ func (r *Repository) GetVPNUser(
 	)
 }
 
+func (r *Repository) GetActiveVPNEntitlement(
+	ctx context.Context,
+	userID string,
+) (db.VpnEntitlement, error) {
+
+	pgID, err := parseUUID(userID)
+	if err != nil {
+		return db.VpnEntitlement{}, err
+	}
+
+	return r.queries.GetActiveVPNEntitlement(
+		ctx,
+		pgID,
+	)
+}
+
+func (r *Repository) CountActiveVPNDevices(
+	ctx context.Context,
+	userID string,
+) (int64, error) {
+
+	pgID, err := parseUUID(userID)
+	if err != nil {
+		return 0, err
+	}
+
+	return r.queries.CountActiveVPNDevices(
+		ctx,
+		pgID,
+	)
+}
+
 func (r *Repository) CreateVPNUser(
 	ctx context.Context,
 	userID string,

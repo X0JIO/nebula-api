@@ -3,13 +3,16 @@ package admin
 import (
 	"context"
 	"errors"
+	"time"
 
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var (
 	ErrInvalidRole   = errors.New("invalid role")
 	ErrInvalidStatus = errors.New("invalid status")
+	ErrInvalidPlan   = errors.New("invalid vpn plan")
 )
 
 type Service struct {
@@ -95,6 +98,62 @@ func (s *Service) DeleteUser(
 	return s.repository.DeleteUser(
 		ctx,
 		id,
+	)
+}
+
+type GrantVPNAccessRequest struct {
+	Plan       string     `json:"plan"`
+	Status     string     `json:"status"`
+	MaxDevices int32      `json:"max_devices"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+func (s *Service) GrantVPNAccess(
+	ctx context.Context,
+	userID string,
+	req GrantVPNAccessRequest,
+) (db.VpnEntitlement, error) {
+
+	switch req.Plan {
+	case "starter", "pro", "business":
+	default:
+		return db.VpnEntitlement{}, ErrInvalidPlan
+	}
+
+	switch req.Status {
+	case "":
+		req.Status = "active"
+	case "active", "paused", "cancelled":
+	default:
+		return db.VpnEntitlement{}, ErrInvalidStatus
+	}
+
+	if req.MaxDevices <= 0 {
+		req.MaxDevices = 1
+	}
+
+	var uid pgtype.UUID
+	if err := uid.Scan(userID); err != nil {
+		return db.VpnEntitlement{}, err
+	}
+
+	var expiresAt pgtype.Timestamptz
+	if req.ExpiresAt != nil {
+		expiresAt = pgtype.Timestamptz{
+			Time:  *req.ExpiresAt,
+			Valid: true,
+		}
+	}
+
+	return s.repository.UpsertVPNEntitlement(
+		ctx,
+		db.UpsertVPNEntitlementParams{
+			UserID:     uid,
+			Plan:       req.Plan,
+			Status:     req.Status,
+			MaxDevices: req.MaxDevices,
+			ExpiresAt:  expiresAt,
+		},
 	)
 }
 

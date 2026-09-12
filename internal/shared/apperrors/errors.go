@@ -36,4 +36,6 @@ var (
 	ErrUnsupportedProtocol = errors.New("unsupported protocol")
 	ErrVPNUserNotFound     = errors.New("vpn user not found")
 	ErrVPNConfigNotFound   = errors.New("vpn config not found")
+	ErrVPNAccessRequired   = errors.New("active vpn access required")
+	ErrVPNDeviceLimit      = errors.New("vpn device limit reached")
 )

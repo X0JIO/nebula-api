@@ -119,6 +119,22 @@ func WriteError(
 			http.StatusNotFound,
 		)
 
+	case errors.Is(err, apperrors.ErrVPNAccessRequired):
+
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusPaymentRequired,
+		)
+
+	case errors.Is(err, apperrors.ErrVPNDeviceLimit):
+
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusForbidden,
+		)
+
 	default:
 
 		log.Printf("INTERNAL ERROR: %+v\n", err)

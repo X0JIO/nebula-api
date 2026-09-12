@@ -115,6 +115,17 @@ type VpnDevice struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type VpnEntitlement struct {
+	ID         pgtype.UUID        `json:"id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	Plan       string             `json:"plan"`
+	Status     string             `json:"status"`
+	MaxDevices int32              `json:"max_devices"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
 type VpnServer struct {
 	ID         pgtype.UUID      `json:"id"`
 	Name       string           `json:"name"`

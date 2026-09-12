@@ -23,6 +23,7 @@ type Querier interface {
 	CreateVPNDevice(ctx context.Context, arg CreateVPNDeviceParams) (VpnDevice, error)
 	CreateVPNServer(ctx context.Context, arg CreateVPNServerParams) (VpnServer, error)
 	CreateVPNUser(ctx context.Context, arg CreateVPNUserParams) (VpnUser, error)
+	CountActiveVPNDevices(ctx context.Context, userID pgtype.UUID) (int64, error)
 	DashboardStats(ctx context.Context) (DashboardStatsRow, error)
 	DeactivateAllVPNServers(ctx context.Context) error
 	DeactivateVPNServer(ctx context.Context, id pgtype.UUID) (VpnServer, error)
@@ -54,6 +55,7 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	GetVPNConfig(ctx context.Context, id pgtype.UUID) (VpnConfig, error)
 	GetVPNDevice(ctx context.Context, arg GetVPNDeviceParams) (VpnDevice, error)
+	GetActiveVPNEntitlement(ctx context.Context, userID pgtype.UUID) (VpnEntitlement, error)
 	GetVPNServer(ctx context.Context, id pgtype.UUID) (VpnServer, error)
 	GetVPNUserBySubscription(ctx context.Context, subscriptionToken string) (VpnUser, error)
 	GetVPNUserByUserID(ctx context.Context, userID pgtype.UUID) (VpnUser, error)
@@ -86,6 +88,7 @@ type Querier interface {
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) (User, error)
 	UpdateUserStatus(ctx context.Context, arg UpdateUserStatusParams) (User, error)
 	UpdateVPNServer(ctx context.Context, arg UpdateVPNServerParams) (VpnServer, error)
+	UpsertVPNEntitlement(ctx context.Context, arg UpsertVPNEntitlementParams) (VpnEntitlement, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -110,3 +110,14 @@ func (r *Repository) Dashboard(
 
 	return r.queries.DashboardStats(ctx)
 }
+
+func (r *Repository) UpsertVPNEntitlement(
+	ctx context.Context,
+	params db.UpsertVPNEntitlementParams,
+) (db.VpnEntitlement, error) {
+
+	return r.queries.UpsertVPNEntitlement(
+		ctx,
+		params,
+	)
+}

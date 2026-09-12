@@ -174,6 +174,8 @@ func NewRouter(
 
 			r.Post("/config", vpnHandler.CreateConfig)
 
+			r.Post("/provision", vpnHandler.Provision)
+
 			r.Get("/configs", vpnHandler.ListConfigs)
 
 			r.Get("/account", vpnHandler.GetAccount)
@@ -296,6 +298,11 @@ func NewRouter(
 			r.Patch(
 				"/admin/users/{id}/status",
 				adminHandler.ChangeStatus,
+			)
+
+			r.Put(
+				"/admin/users/{id}/vpn-access",
+				adminHandler.GrantVPNAccess,
 			)
 
 			r.Delete(

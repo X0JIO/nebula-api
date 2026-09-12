@@ -133,3 +133,78 @@ func TestHandlerGetAccount(t *testing.T) {
 		)
 	}
 }
+
+func TestHandlerProvision(t *testing.T) {
+	repo := &mockVPNRepository{
+		getVPNUserFn: func(
+			ctx context.Context,
+			userID string,
+		) (db.VpnUser, error) {
+			return testVPNUser(), nil
+		},
+
+		saveVPNConfigFn: func(
+			ctx context.Context,
+			params db.SaveVPNConfigParams,
+		) (db.VpnConfig, error) {
+			return db.VpnConfig{
+				ID:       pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+				Protocol: params.Protocol,
+				Config:   "vless://client-config",
+			}, nil
+		},
+	}
+
+	service := &Service{
+		repo:       repo,
+		serverRepo: &mockVPNServerRepository{server: testDBServer()},
+		provision:  &mockVPNProvisioner{},
+		reconciler: &mockVPNReconciler{},
+		users:      &mockVPNUserProvider{},
+	}
+
+	handler := NewHandler(service)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/vpn/provision",
+		strings.NewReader(`{"device_id":"33333333-3333-3333-3333-333333333333","protocol":"vless"}`),
+	)
+
+	req = req.WithContext(
+		authContext(req.Context()),
+	)
+
+	rec := httptest.NewRecorder()
+
+	handler.Provision(
+		rec,
+		req,
+	)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status 200, got %d",
+			rec.Code,
+		)
+	}
+
+	var body ProvisionResponse
+
+	if err := json.NewDecoder(
+		rec.Body,
+	).Decode(&body); err != nil {
+		t.Fatalf(
+			"decode response: %v",
+			err,
+		)
+	}
+
+	if body.UUID != testVPNUser().Uuid {
+		t.Fatalf("uuid: want %q, got %q", testVPNUser().Uuid, body.UUID)
+	}
+
+	if body.Config == "" {
+		t.Fatal("response does not contain client config")
+	}
+}

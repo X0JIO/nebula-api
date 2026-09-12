@@ -74,4 +74,11 @@ WHERE device_id = $1;
 
 -- name: ListVPNUsers :many
 SELECT *
-FROM vpn_users;
+FROM vpn_users
+WHERE EXISTS (
+    SELECT 1
+    FROM vpn_configs
+    JOIN vpn_devices ON vpn_devices.id = vpn_configs.device_id
+    WHERE vpn_configs.vpn_user_id = vpn_users.id
+    AND vpn_devices.revoked = FALSE
+);

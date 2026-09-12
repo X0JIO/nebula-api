@@ -9,6 +9,7 @@ import (
 	"github.com/X0JIO/nebula-api/internal/modules/vpn/server"
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
 	"github.com/X0JIO/nebula-api/internal/shared/apperrors"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -16,6 +17,7 @@ type Service struct {
 	repo       vpnRepository
 	sync       *SyncService
 	provision  vpnProvisioner
+	reconciler vpnReconciler
 	serverRepo vpnServerRepository
 	users      vpnUserProvider
 }
@@ -28,6 +30,16 @@ type vpnRepository interface {
 		id pgtype.UUID,
 		vpnUserID pgtype.UUID,
 	) (db.VpnDevice, error)
+
+	GetActiveVPNEntitlement(
+		ctx context.Context,
+		userID string,
+	) (db.VpnEntitlement, error)
+
+	CountActiveVPNDevices(
+		ctx context.Context,
+		userID string,
+	) (int64, error)
 
 	CreateVPNUser(
 		ctx context.Context,
@@ -110,10 +122,15 @@ type vpnProvisioner interface {
 	) error
 }
 
+type vpnReconciler interface {
+	Sync(ctx context.Context) error
+}
+
 func NewService(
 	repo *Repository,
 	sync *SyncService,
 	provision *provision.Service,
+	reconciler vpnReconciler,
 	serverRepo *server.Repository,
 	users vpnUserProvider,
 ) *Service {
@@ -121,9 +138,198 @@ func NewService(
 		repo:       repo,
 		sync:       sync,
 		provision:  provision,
+		reconciler: reconciler,
 		serverRepo: serverRepo,
 		users:      users,
 	}
+}
+
+func (s *Service) Provision(
+	ctx context.Context,
+	userID string,
+	req ProvisionRequest,
+) (*ProvisionResponse, error) {
+
+	protocol := req.Protocol
+	if protocol == "" {
+		protocol = "vless"
+	}
+
+	entitlement, err := s.requireActiveVPNAccess(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	vpnUser, err := s.ensureVPNUser(
+		ctx,
+		userID,
+		protocol,
+		false,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	deviceID := req.DeviceID
+	if deviceID == "" {
+		if err := s.ensureDeviceSlot(ctx, userID, entitlement); err != nil {
+			return nil, err
+		}
+
+		device, err := s.repo.CreateVPNDevice(
+			ctx,
+			db.CreateVPNDeviceParams{
+				VpnUserID:   vpnUser.ID,
+				Name:        defaultDeviceName(req.Name),
+				Platform:    defaultDevicePlatform(req.Platform),
+				DeviceToken: uuid.New().String(),
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		deviceID = device.ID.String()
+	}
+
+	cfg, err := s.CreateConfig(
+		ctx,
+		userID,
+		deviceID,
+		protocol,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.reconciler != nil {
+		if err := s.reconciler.Sync(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	vpnUser, err = s.repo.GetVPNUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ProvisionResponse{
+		Protocol:          cfg.Protocol,
+		DeviceID:          deviceID,
+		UUID:              vpnUser.Uuid,
+		PublicKey:         vpnUser.PublicKey,
+		ShortID:           vpnUser.ShortID,
+		SubscriptionToken: vpnUser.SubscriptionToken,
+		Subscription:      "/api/v1/subscription/" + vpnUser.SubscriptionToken,
+		Config:            cfg.Config,
+	}, nil
+}
+
+func defaultDeviceName(name string) string {
+	if name != "" {
+		return name
+	}
+
+	return "Default device"
+}
+
+func defaultDevicePlatform(platform string) string {
+	if platform != "" {
+		return platform
+	}
+
+	return "unknown"
+}
+
+func (s *Service) requireActiveVPNAccess(
+	ctx context.Context,
+	userID string,
+) (db.VpnEntitlement, error) {
+
+	entitlement, err := s.repo.GetActiveVPNEntitlement(
+		ctx,
+		userID,
+	)
+	if err != nil {
+		return db.VpnEntitlement{}, apperrors.ErrVPNAccessRequired
+	}
+
+	return entitlement, nil
+}
+
+func (s *Service) ensureDeviceSlot(
+	ctx context.Context,
+	userID string,
+	entitlement db.VpnEntitlement,
+) error {
+
+	activeDevices, err := s.repo.CountActiveVPNDevices(
+		ctx,
+		userID,
+	)
+	if err != nil {
+		return err
+	}
+
+	if activeDevices >= int64(entitlement.MaxDevices) {
+		return apperrors.ErrVPNDeviceLimit
+	}
+
+	return nil
+}
+
+func (s *Service) ensureVPNUser(
+	ctx context.Context,
+	userID string,
+	protocol string,
+	provisionXray bool,
+) (db.VpnUser, error) {
+
+	vpnUser, err := s.repo.GetVPNUser(ctx, userID)
+	if err == nil {
+		return vpnUser, nil
+	}
+
+	identity, err := generator.GenerateIdentity()
+	if err != nil {
+		return db.VpnUser{}, err
+	}
+
+	vpnUser, err = s.repo.CreateVPNUser(
+		ctx,
+		userID,
+		identity.UserUUID,
+		identity.RealityPrivateKey,
+		identity.RealityPublicKey,
+		identity.RealityShortID,
+		identity.SubscriptionToken,
+	)
+	if err != nil {
+		return db.VpnUser{}, err
+	}
+
+	if !provisionXray {
+		return vpnUser, nil
+	}
+
+	user, err := s.users.GetByID(
+		ctx,
+		userID,
+	)
+	if err != nil {
+		return db.VpnUser{}, err
+	}
+
+	if err := s.provision.Add(
+		ctx,
+		protocol,
+		identity.UserUUID,
+		user.Email,
+	); err != nil {
+		return db.VpnUser{}, err
+	}
+
+	return vpnUser, nil
 }
 
 func (s *Service) CreateConfig(
@@ -137,57 +343,24 @@ func (s *Service) CreateConfig(
 		return nil, apperrors.ErrProtocolRequired
 	}
 
+	if _, err := s.requireActiveVPNAccess(ctx, userID); err != nil {
+		return nil, err
+	}
+
 	vpnServer, err := s.serverRepo.GetActive(ctx)
 
 	if err != nil {
 		return nil, err
 	}
 
-	var email string
-
-	vpnUser, err := s.repo.GetVPNUser(ctx, userID)
-
+	vpnUser, err := s.ensureVPNUser(
+		ctx,
+		userID,
+		protocol,
+		true,
+	)
 	if err != nil {
-
-		identity, err := generator.GenerateIdentity()
-		if err != nil {
-			return nil, err
-		}
-
-		vpnUser, err = s.repo.CreateVPNUser(
-			ctx,
-			userID,
-			identity.UserUUID,
-			identity.RealityPrivateKey,
-			identity.RealityPublicKey,
-			identity.RealityShortID,
-			identity.SubscriptionToken,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		user, err := s.users.GetByID(
-			ctx,
-			userID,
-		)
-
-		if err != nil {
-			return nil, err
-		}
-
-		email = user.Email
-
-		err = s.provision.Add(
-			ctx,
-			protocol,
-			identity.UserUUID,
-			email,
-		)
-
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	identity := &generator.Identity{
@@ -290,6 +463,10 @@ func (s *Service) ListConfigs(
 	userID string,
 ) (*ConfigResponse, error) {
 
+	if _, err := s.requireActiveVPNAccess(ctx, userID); err != nil {
+		return nil, err
+	}
+
 	vpnUser, err := s.repo.GetVPNUser(ctx, userID)
 	if err != nil {
 		return nil, apperrors.ErrVPNUserNotFound
@@ -333,6 +510,10 @@ func (s *Service) Subscription(
 	ctx context.Context,
 	userID string,
 ) (string, error) {
+
+	if _, err := s.requireActiveVPNAccess(ctx, userID); err != nil {
+		return "", err
+	}
 
 	vpnUser, err := s.repo.GetVPNUser(ctx, userID)
 	if err != nil {
@@ -389,6 +570,10 @@ func (s *Service) SubscriptionBase64(
 	ctx context.Context,
 	userID string,
 ) (string, error) {
+
+	if _, err := s.requireActiveVPNAccess(ctx, userID); err != nil {
+		return "", err
+	}
 
 	vpnUser, err := s.repo.GetVPNUser(ctx, userID)
 	if err != nil {
@@ -452,6 +637,13 @@ func (s *Service) PublicSubscription(
 	)
 
 	if err != nil {
+		return "", err
+	}
+
+	if _, err := s.requireActiveVPNAccess(
+		ctx,
+		vpnUser.UserID.String(),
+	); err != nil {
 		return "", err
 	}
 
@@ -557,6 +749,12 @@ func (s *Service) DeleteAccount(
 
 	if err != nil {
 		return err
+	}
+
+	if s.reconciler != nil {
+		if err := s.reconciler.Sync(ctx); err != nil {
+			return err
+		}
 	}
 
 	return nil

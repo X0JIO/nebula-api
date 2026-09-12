@@ -27,6 +27,15 @@ type statusRequest struct {
 	Status string `json:"status"`
 }
 
+type vpnAccessResponse struct {
+	ID         string  `json:"id"`
+	UserID     string  `json:"user_id"`
+	Plan       string  `json:"plan"`
+	Status     string  `json:"status"`
+	MaxDevices int32   `json:"max_devices"`
+	ExpiresAt  *string `json:"expires_at,omitempty"`
+}
+
 // Dashboard godoc
 //
 //	@Summary		Admin dashboard
@@ -244,6 +253,72 @@ func (h *Handler) DeleteUser(
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// GrantVPNAccess godoc
+//
+//	@Summary		Grant VPN access
+//	@Description	Create or update a user's commercial VPN entitlement
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Accept			json
+//	@Produce		json
+//	@Param			id		path		string					true	"User ID"
+//	@Param			request	body		GrantVPNAccessRequest	true	"VPN access request"
+//	@Success		200		{object}	vpnAccessResponse
+//	@Failure		400		{string}	string
+//	@Failure		403		{string}	string
+//	@Router			/admin/users/{id}/vpn-access [put]
+func (h *Handler) GrantVPNAccess(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	id := chi.URLParam(r, "id")
+
+	var req GrantVPNAccessRequest
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(
+			w,
+			"invalid request",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	entitlement, err := h.service.GrantVPNAccess(
+		r.Context(),
+		id,
+		req,
+	)
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	var expiresAt *string
+	if entitlement.ExpiresAt.Valid {
+		value := entitlement.ExpiresAt.Time.Format("2006-01-02T15:04:05Z07:00")
+		expiresAt = &value
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		vpnAccessResponse{
+			ID:         entitlement.ID.String(),
+			UserID:     entitlement.UserID.String(),
+			Plan:       entitlement.Plan,
+			Status:     entitlement.Status,
+			MaxDevices: entitlement.MaxDevices,
+			ExpiresAt:  expiresAt,
+		},
+	)
 }
 
 func writeJSON(

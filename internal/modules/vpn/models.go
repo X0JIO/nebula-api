@@ -30,6 +30,24 @@ type CreateConfigRequest struct {
 	Protocol string `json:"protocol"`
 }
 
+type ProvisionRequest struct {
+	DeviceID string `json:"device_id"`
+	Protocol string `json:"protocol"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+}
+
+type ProvisionResponse struct {
+	Protocol          string `json:"protocol"`
+	DeviceID          string `json:"device_id"`
+	UUID              string `json:"uuid"`
+	PublicKey         string `json:"public_key"`
+	ShortID           string `json:"short_id"`
+	SubscriptionToken string `json:"subscription_token"`
+	Subscription      string `json:"subscription"`
+	Config            string `json:"config"`
+}
+
 type VPN struct {
 	ID     string
 	UserID string

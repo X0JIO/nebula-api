@@ -82,6 +82,68 @@ func (h *Handler) CreateConfig(
 	)
 }
 
+// Provision godoc
+//
+//	@Summary		Provision VPN access
+//	@Description	Create or refresh VPN access for the current user and apply Xray config
+//	@Tags			VPN
+//	@Security		BearerAuth
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		ProvisionRequest	true	"Provision request"
+//	@Success		200		{object}	ProvisionResponse
+//	@Failure		400		{string}	string
+//	@Failure		401		{string}	string
+//	@Router			/vpn/provision [post]
+func (h *Handler) Provision(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	var req ProvisionRequest
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		web.Error(
+			w,
+			http.StatusBadRequest,
+			"invalid request",
+		)
+		return
+	}
+
+	userID, ok := r.Context().Value(
+		middleware.ContextUserID,
+	).(string)
+
+	if !ok || userID == "" {
+		web.Error(
+			w,
+			http.StatusUnauthorized,
+			"unauthorized",
+		)
+		return
+	}
+
+	resp, err := h.service.Provision(
+		r.Context(),
+		userID,
+		req,
+	)
+
+	if err != nil {
+		web.WriteError(
+			w,
+			err,
+		)
+		return
+	}
+
+	web.OK(
+		w,
+		resp,
+	)
+}
+
 // ListConfigs godoc
 //
 //	@Summary		Get VPN configs

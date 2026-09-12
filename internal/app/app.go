@@ -174,10 +174,18 @@ func New() (*App, error) {
 		writer,
 	)
 
+	reconciler := provision.NewReconciler(
+		queries,
+		xrayGenerator,
+		writer,
+		xrayService,
+	)
+
 	vpnService := vpn.NewService(
 		vpnRepository,
 		vpnSync,
 		provisionService,
+		reconciler,
 		vpnServerRepository,
 		userRepository,
 	)
