@@ -1,12 +1,14 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/X0JIO/nebula-api/internal/modules/users"
+	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
 )
 
 type Handler struct {
@@ -255,6 +257,70 @@ func (h *Handler) DeleteUser(
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// VPNDashboard godoc
+//
+//	@Summary		VPN dashboard
+//	@Description	Get commercial VPN counters and traffic totals for admin dashboard
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Success		200	{object}	VPNDashboard
+//	@Failure		403	{string}	string
+//	@Router			/admin/vpn/dashboard [get]
+func (h *Handler) VPNDashboard(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	dashboard, err := h.service.VPNDashboard(r.Context())
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		dashboard,
+	)
+}
+
+// ListVPNEntitlements godoc
+//
+//	@Summary		List VPN entitlements
+//	@Description	Get users with commercial VPN access, device counts, and traffic stats
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Success		200	{array}	VPNEntitlementResponse
+//	@Failure		403	{string}	string
+//	@Router			/admin/vpn/entitlements [get]
+func (h *Handler) ListVPNEntitlements(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	entitlements, err := h.service.ListVPNEntitlements(r.Context())
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		entitlements,
+	)
+}
+
 // GrantVPNAccess godoc
 //
 //	@Summary		Grant VPN access
@@ -301,24 +367,131 @@ func (h *Handler) GrantVPNAccess(
 		return
 	}
 
+	writeJSON(
+		w,
+		http.StatusOK,
+		toVPNAccessResponse(entitlement),
+	)
+}
+
+// PauseVPNAccess godoc
+//
+//	@Summary		Pause VPN access
+//	@Description	Pause a user's VPN entitlement and sync Xray
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			id	path		string	true	"User ID"
+//	@Success		200	{object}	vpnAccessResponse
+//	@Failure		400	{string}	string
+//	@Failure		403	{string}	string
+//	@Router			/admin/users/{id}/vpn-access/pause [post]
+func (h *Handler) PauseVPNAccess(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	h.updateVPNAccessStatus(
+		w,
+		r,
+		h.service.PauseVPNAccess,
+	)
+}
+
+// ResumeVPNAccess godoc
+//
+//	@Summary		Resume VPN access
+//	@Description	Resume a user's VPN entitlement and sync Xray
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			id	path		string	true	"User ID"
+//	@Success		200	{object}	vpnAccessResponse
+//	@Failure		400	{string}	string
+//	@Failure		403	{string}	string
+//	@Router			/admin/users/{id}/vpn-access/resume [post]
+func (h *Handler) ResumeVPNAccess(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	h.updateVPNAccessStatus(
+		w,
+		r,
+		h.service.ResumeVPNAccess,
+	)
+}
+
+// CancelVPNAccess godoc
+//
+//	@Summary		Cancel VPN access
+//	@Description	Cancel a user's VPN entitlement and sync Xray
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			id	path		string	true	"User ID"
+//	@Success		200	{object}	vpnAccessResponse
+//	@Failure		400	{string}	string
+//	@Failure		403	{string}	string
+//	@Router			/admin/users/{id}/vpn-access/cancel [post]
+func (h *Handler) CancelVPNAccess(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	h.updateVPNAccessStatus(
+		w,
+		r,
+		h.service.CancelVPNAccess,
+	)
+}
+
+func (h *Handler) updateVPNAccessStatus(
+	w http.ResponseWriter,
+	r *http.Request,
+	update func(context.Context, string) (db.VpnEntitlement, error),
+) {
+
+	id := chi.URLParam(r, "id")
+
+	entitlement, err := update(
+		r.Context(),
+		id,
+	)
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		toVPNAccessResponse(entitlement),
+	)
+}
+
+func toVPNAccessResponse(
+	entitlement db.VpnEntitlement,
+) vpnAccessResponse {
+
 	var expiresAt *string
 	if entitlement.ExpiresAt.Valid {
 		value := entitlement.ExpiresAt.Time.Format("2006-01-02T15:04:05Z07:00")
 		expiresAt = &value
 	}
 
-	writeJSON(
-		w,
-		http.StatusOK,
-		vpnAccessResponse{
-			ID:         entitlement.ID.String(),
-			UserID:     entitlement.UserID.String(),
-			Plan:       entitlement.Plan,
-			Status:     entitlement.Status,
-			MaxDevices: entitlement.MaxDevices,
-			ExpiresAt:  expiresAt,
-		},
-	)
+	return vpnAccessResponse{
+		ID:         entitlement.ID.String(),
+		UserID:     entitlement.UserID.String(),
+		Plan:       entitlement.Plan,
+		Status:     entitlement.Status,
+		MaxDevices: entitlement.MaxDevices,
+		ExpiresAt:  expiresAt,
+	}
 }
 
 func writeJSON(

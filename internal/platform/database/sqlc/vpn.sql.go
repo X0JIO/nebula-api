@@ -211,6 +211,16 @@ WHERE EXISTS (
     WHERE vpn_configs.vpn_user_id = vpn_users.id
     AND vpn_devices.revoked = FALSE
 )
+AND EXISTS (
+    SELECT 1
+    FROM vpn_entitlements
+    WHERE vpn_entitlements.user_id = vpn_users.user_id
+    AND vpn_entitlements.status = 'active'
+    AND (
+        vpn_entitlements.expires_at IS NULL
+        OR vpn_entitlements.expires_at > now()
+    )
+)
 `
 
 func (q *Queries) ListVPNUsers(ctx context.Context) ([]VpnUser, error) {

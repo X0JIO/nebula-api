@@ -121,3 +121,21 @@ func (r *Repository) UpsertVPNEntitlement(
 		params,
 	)
 }
+
+func (r *Repository) UpdateVPNEntitlementStatus(
+	ctx context.Context,
+	params db.UpdateVPNEntitlementStatusParams,
+) (db.VpnEntitlement, error) {
+
+	return r.queries.UpdateVPNEntitlementStatus(
+		ctx,
+		params,
+	)
+}
+
+func (r *Repository) ListVPNEntitlements(
+	ctx context.Context,
+) ([]db.ListAdminVPNEntitlementsRow, error) {
+
+	return r.queries.ListAdminVPNEntitlements(ctx)
+}

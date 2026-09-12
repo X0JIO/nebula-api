@@ -12,6 +12,14 @@ JWT_SECRET=dev-secret make run
 
 The API listens on `http://localhost:8080` by default.
 
+The minimal admin UI is available at:
+
+```text
+http://localhost:8080/admin/
+```
+
+It uses the same API flow: admin login, VPN dashboard counters, entitlement table, grant access, and pause/resume/cancel actions.
+
 ## 2. Create or choose a user
 
 Register/login as usual:
@@ -88,6 +96,21 @@ Expected response shape:
 
 Supported plans are `starter`, `pro`, and `business`. Supported statuses are `active`, `paused`, and `cancelled`.
 
+Every entitlement update triggers an Xray sync. If the status is changed to `paused` or `cancelled`, or if `expires_at` is in the past, the user is excluded from the generated Xray roster on the next sync.
+
+Dedicated admin action endpoints are available for UI buttons:
+
+```bash
+curl -s -X POST "http://localhost:8080/api/v1/admin/users/$USER_ID/vpn-access/pause" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+
+curl -s -X POST "http://localhost:8080/api/v1/admin/users/$USER_ID/vpn-access/resume" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+
+curl -s -X POST "http://localhost:8080/api/v1/admin/users/$USER_ID/vpn-access/cancel" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
 ## 5. Provision VPN access
 
 Now the customer can provision a VPN device and config:
@@ -157,13 +180,31 @@ curl -s -X DELETE "http://localhost:8080/api/v1/vpn/devices/$DEVICE_ID" \
   -H "Authorization: Bearer $USER_TOKEN"
 ```
 
+## 8. Admin dashboard API
+
+Dashboard counters for the future admin UI:
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/vpn/dashboard \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+VPN user table with device counts and Xray traffic:
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/vpn/entitlements \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
 ## What is implemented
 
 - Commercial access is represented by `vpn_entitlements`.
 - VPN provisioning and subscriptions require an active, non-expired entitlement.
+- Xray sync includes only users with active, non-expired entitlements.
 - Device creation respects `max_devices`.
 - Revoke/delete device triggers Xray sync.
 - Xray user list only includes users with active, non-revoked device configs.
+- Admin dashboard endpoints expose user counts, device counts, and Xray traffic totals.
 
 ## Next commercial pieces
 

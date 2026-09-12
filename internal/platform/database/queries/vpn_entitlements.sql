@@ -30,6 +30,13 @@ AND status = 'active'
 AND (expires_at IS NULL OR expires_at > now())
 LIMIT 1;
 
+-- name: UpdateVPNEntitlementStatus :one
+UPDATE vpn_entitlements
+SET status = $2,
+    updated_at = now()
+WHERE user_id = $1
+RETURNING *;
+
 -- name: CountActiveVPNDevices :one
 SELECT COUNT(*)
 FROM vpn_devices

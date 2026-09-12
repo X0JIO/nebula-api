@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -38,6 +39,24 @@ func NewRouter(
 ) http.Handler {
 
 	r := chi.NewRouter()
+
+	adminFiles := http.StripPrefix(
+		"/admin",
+		http.FileServer(http.Dir("web/admin")),
+	)
+
+	r.Get("/admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
+	})
+
+	r.Get("/admin/*", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin/api/") {
+			http.NotFound(w, r)
+			return
+		}
+
+		adminFiles.ServeHTTP(w, r)
+	})
 
 	r.Get("/swagger/*", httpSwagger.WrapHandler)
 
@@ -281,6 +300,16 @@ func NewRouter(
 			)
 
 			r.Get(
+				"/admin/vpn/dashboard",
+				adminHandler.VPNDashboard,
+			)
+
+			r.Get(
+				"/admin/vpn/entitlements",
+				adminHandler.ListVPNEntitlements,
+			)
+
+			r.Get(
 				"/admin/users",
 				adminHandler.ListUsers,
 			)
@@ -303,6 +332,21 @@ func NewRouter(
 			r.Put(
 				"/admin/users/{id}/vpn-access",
 				adminHandler.GrantVPNAccess,
+			)
+
+			r.Post(
+				"/admin/users/{id}/vpn-access/pause",
+				adminHandler.PauseVPNAccess,
+			)
+
+			r.Post(
+				"/admin/users/{id}/vpn-access/resume",
+				adminHandler.ResumeVPNAccess,
+			)
+
+			r.Post(
+				"/admin/users/{id}/vpn-access/cancel",
+				adminHandler.CancelVPNAccess,
 			)
 
 			r.Delete(

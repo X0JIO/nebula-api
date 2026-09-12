@@ -267,6 +267,8 @@ func New() (*App, error) {
 
 	adminService := admin.NewService(
 		adminRepository,
+		reconciler,
+		vpnSync,
 	)
 
 	adminHandler := admin.NewHandler(

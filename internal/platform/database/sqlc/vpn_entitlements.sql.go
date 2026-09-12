@@ -51,6 +51,35 @@ func (q *Queries) GetActiveVPNEntitlement(ctx context.Context, userID pgtype.UUI
 	return i, err
 }
 
+const updateVPNEntitlementStatus = `-- name: UpdateVPNEntitlementStatus :one
+UPDATE vpn_entitlements
+SET status = $2,
+    updated_at = now()
+WHERE user_id = $1
+RETURNING id, user_id, plan, status, max_devices, expires_at, created_at, updated_at
+`
+
+type UpdateVPNEntitlementStatusParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	Status string      `json:"status"`
+}
+
+func (q *Queries) UpdateVPNEntitlementStatus(ctx context.Context, arg UpdateVPNEntitlementStatusParams) (VpnEntitlement, error) {
+	row := q.db.QueryRow(ctx, updateVPNEntitlementStatus, arg.UserID, arg.Status)
+	var i VpnEntitlement
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Plan,
+		&i.Status,
+		&i.MaxDevices,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const upsertVPNEntitlement = `-- name: UpsertVPNEntitlement :one
 INSERT INTO vpn_entitlements (
     user_id,

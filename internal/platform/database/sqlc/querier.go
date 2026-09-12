@@ -62,6 +62,7 @@ type Querier interface {
 	ListDevices(ctx context.Context, userID pgtype.UUID) ([]Device, error)
 	ListProjectsByUser(ctx context.Context, userID pgtype.UUID) ([]Project, error)
 	ListSessions(ctx context.Context, userID pgtype.UUID) ([]Session, error)
+	ListAdminVPNEntitlements(ctx context.Context) ([]ListAdminVPNEntitlementsRow, error)
 	ListTaskComments(ctx context.Context, taskID pgtype.UUID) ([]Comment, error)
 	ListTasksByAssignee(ctx context.Context, assigneeID pgtype.UUID) ([]Task, error)
 	ListTasksByProject(ctx context.Context, projectID pgtype.UUID) ([]Task, error)
@@ -88,6 +89,7 @@ type Querier interface {
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) (User, error)
 	UpdateUserStatus(ctx context.Context, arg UpdateUserStatusParams) (User, error)
 	UpdateVPNServer(ctx context.Context, arg UpdateVPNServerParams) (VpnServer, error)
+	UpdateVPNEntitlementStatus(ctx context.Context, arg UpdateVPNEntitlementStatusParams) (VpnEntitlement, error)
 	UpsertVPNEntitlement(ctx context.Context, arg UpsertVPNEntitlementParams) (VpnEntitlement, error)
 }
 
