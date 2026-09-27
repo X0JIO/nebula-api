@@ -42,10 +42,33 @@ func (p *DBClientProvider) ListClients(
 			clients,
 			config.Client{
 				ID:    user.Uuid,
-				Email: user.SubscriptionToken,
+				Email: user.Uuid,
 			},
 		)
 	}
 
 	return clients, nil
+}
+
+func (p *DBClientProvider) ActiveRealityServer(
+	ctx context.Context,
+) (config.RealityServer, error) {
+	server, err := p.queries.GetActiveVPNServer(ctx)
+	if err != nil {
+		return config.RealityServer{}, err
+	}
+
+	result := config.RealityServer{
+		Port: int(server.Port),
+	}
+
+	if server.PrivateKey.Valid {
+		result.PrivateKey = server.PrivateKey.String
+	}
+
+	if server.ShortID.Valid {
+		result.ShortID = server.ShortID.String
+	}
+
+	return result, nil
 }

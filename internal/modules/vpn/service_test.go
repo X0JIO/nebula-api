@@ -413,10 +413,11 @@ func testIdentity() *generator.Identity {
 
 func testServer() generator.ServerEndpoint {
 	return generator.ServerEndpoint{
-		Host:      "vpn.example.com",
-		Port:      8443,
-		PublicKey: "server-public-key",
-		ShortID:   "aabbccddeeff0011",
+		Host:       "vpn.example.com",
+		Port:       8443,
+		PublicKey:  "server-public-key",
+		ShortID:    "aabbccddeeff0011",
+		ServerName: "vpn.example.com",
 	}
 }
 

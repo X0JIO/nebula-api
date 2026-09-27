@@ -20,6 +20,24 @@ func NewHandler(service *Service) *Handler {
 	}
 }
 
+func (h *Handler) RotateSubscriptionToken(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r.Context())
+	if userID == "" {
+		web.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	token, err := h.service.RotateSubscriptionToken(r.Context(), userID)
+	if err != nil {
+		web.WriteError(w, err)
+		return
+	}
+	web.OK(w, map[string]string{
+		"subscription_token":  token,
+		"subscription":        "/api/v1/subscription/" + token,
+		"subscription_base64": "/api/v1/subscription/" + token + "/base64",
+	})
+}
+
 // CreateConfig godoc
 //
 //	@Summary		Create VPN config

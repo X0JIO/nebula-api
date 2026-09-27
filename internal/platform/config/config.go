@@ -14,6 +14,28 @@ type Config struct {
 	Redis RedisConfig
 
 	Xray XrayConfig
+
+	Billing BillingConfig
+
+	Security SecurityConfig
+}
+
+type SecurityConfig struct {
+	AllowedOrigins    string        `env:"ALLOWED_ORIGINS"`
+	TrustedProxyCIDRs string        `env:"TRUSTED_PROXY_CIDRS" envDefault:"127.0.0.1/32,::1/128"`
+	AuthRateLimit     int           `env:"AUTH_RATE_LIMIT" envDefault:"10"`
+	PublicRateLimit   int           `env:"PUBLIC_RATE_LIMIT" envDefault:"120"`
+	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" envDefault:"1m"`
+	MaxBodyBytes      int64         `env:"MAX_BODY_BYTES" envDefault:"1048576"`
+}
+
+type BillingConfig struct {
+	YooKassaShopID    string        `env:"YOOKASSA_SHOP_ID"`
+	YooKassaSecretKey string        `env:"YOOKASSA_SECRET_KEY"`
+	YooKassaAPIURL    string        `env:"YOOKASSA_API_URL" envDefault:"https://api.yookassa.ru/v3"`
+	WebhookTimeout    time.Duration `env:"BILLING_WEBHOOK_TIMEOUT" envDefault:"10s"`
+	ReconcileInterval time.Duration `env:"BILLING_RECONCILE_INTERVAL" envDefault:"5m"`
+	ReturnURL         string        `env:"YOOKASSA_RETURN_URL"`
 }
 
 type DatabaseConfig struct {
@@ -44,6 +66,16 @@ type XrayConfig struct {
 	APIKey string `env:"XRAY_API_KEY"`
 
 	Timeout time.Duration `env:"XRAY_TIMEOUT" envDefault:"10s"`
+
+	EntitlementSyncInterval time.Duration `env:"XRAY_ENTITLEMENT_SYNC_INTERVAL" envDefault:"1m"`
+
+	UsageSyncInterval time.Duration `env:"XRAY_USAGE_SYNC_INTERVAL" envDefault:"1m"`
+
+	StatsAddress string `env:"XRAY_STATS_ADDRESS" envDefault:"127.0.0.1:10085"`
+
+	AccessLog string `env:"XRAY_ACCESS_LOG"`
+
+	ErrorLog string `env:"XRAY_ERROR_LOG"`
 }
 
 type AppConfig struct {

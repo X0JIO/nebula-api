@@ -22,6 +22,12 @@ SELECT *
 FROM vpn_users
 WHERE subscription_token=$1;
 
+-- name: RotateVPNSubscriptionToken :one
+UPDATE vpn_users
+SET subscription_token = $2
+WHERE user_id = $1
+RETURNING *;
+
 -- name: SaveVPNConfig :one
 INSERT INTO vpn_configs(
     vpn_user_id,

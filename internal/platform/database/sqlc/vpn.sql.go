@@ -278,6 +278,34 @@ type SaveVPNConfigParams struct {
 	Config    string      `json:"config"`
 }
 
+const rotateVPNSubscriptionToken = `-- name: RotateVPNSubscriptionToken :one
+UPDATE vpn_users
+SET subscription_token = $2
+WHERE user_id = $1
+RETURNING id, user_id, uuid, private_key, public_key, short_id, subscription_token, created_at
+`
+
+type RotateVPNSubscriptionTokenParams struct {
+	UserID            pgtype.UUID `json:"user_id"`
+	SubscriptionToken string      `json:"subscription_token"`
+}
+
+func (q *Queries) RotateVPNSubscriptionToken(ctx context.Context, arg RotateVPNSubscriptionTokenParams) (VpnUser, error) {
+	row := q.db.QueryRow(ctx, rotateVPNSubscriptionToken, arg.UserID, arg.SubscriptionToken)
+	var i VpnUser
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Uuid,
+		&i.PrivateKey,
+		&i.PublicKey,
+		&i.ShortID,
+		&i.SubscriptionToken,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 type SaveVPNConfigRow struct {
 	ID        pgtype.UUID        `json:"id"`
 	VpnUserID pgtype.UUID        `json:"vpn_user_id"`

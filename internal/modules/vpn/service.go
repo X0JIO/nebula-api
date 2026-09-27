@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 
 	"github.com/X0JIO/nebula-api/internal/modules/vpn/generator"
 	"github.com/X0JIO/nebula-api/internal/modules/vpn/provision"
@@ -14,12 +15,15 @@ import (
 )
 
 type Service struct {
-	repo       vpnRepository
-	sync       *SyncService
-	provision  vpnProvisioner
-	reconciler vpnReconciler
-	serverRepo vpnServerRepository
-	users      vpnUserProvider
+	repo         vpnRepository
+	sync         *SyncService
+	provision    vpnProvisioner
+	reconciler   vpnReconciler
+	serverRepo   vpnServerRepository
+	users        vpnUserProvider
+	tokenRotator interface {
+		RotateSubscriptionToken(context.Context, string, string) (db.VpnUser, error)
+	}
 }
 
 type vpnRepository interface {
@@ -135,13 +139,28 @@ func NewService(
 	users vpnUserProvider,
 ) *Service {
 	return &Service{
-		repo:       repo,
-		sync:       sync,
-		provision:  provision,
-		reconciler: reconciler,
-		serverRepo: serverRepo,
-		users:      users,
+		repo:         repo,
+		sync:         sync,
+		provision:    provision,
+		reconciler:   reconciler,
+		serverRepo:   serverRepo,
+		users:        users,
+		tokenRotator: repo,
 	}
+}
+
+func (s *Service) RotateSubscriptionToken(ctx context.Context, userID string) (string, error) {
+	if _, err := s.requireActiveVPNAccess(ctx, userID); err != nil {
+		return "", err
+	}
+	if s.tokenRotator == nil {
+		return "", errors.New("subscription token rotation is unavailable")
+	}
+	token := uuid.NewString()
+	if _, err := s.tokenRotator.RotateSubscriptionToken(ctx, userID, token); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func (s *Service) Provision(

@@ -1,0 +1,21 @@
+[Unit]
+Description=Nebula API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nebula
+Group=nebula
+WorkingDirectory=/opt/nebula-api
+EnvironmentFile=/etc/nebula-api/nebula-api.env
+ExecStart=/opt/nebula-api/nebula-api
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/etc/xray /var/lib/nebula-api /var/log/nebula-api /var/log/xray
+
+[Install]
+WantedBy=multi-user.target

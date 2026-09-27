@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const expireVPNEntitlements = `-- name: ExpireVPNEntitlements :execrows
+UPDATE vpn_entitlements
+SET status = 'expired',
+    updated_at = now()
+WHERE status = 'active'
+  AND expires_at IS NOT NULL
+  AND expires_at <= now()
+`
+
+func (q *Queries) ExpireVPNEntitlements(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, expireVPNEntitlements)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countActiveVPNDevices = `-- name: CountActiveVPNDevices :one
 SELECT COUNT(*)
 FROM vpn_devices
@@ -37,6 +54,29 @@ LIMIT 1
 
 func (q *Queries) GetActiveVPNEntitlement(ctx context.Context, userID pgtype.UUID) (VpnEntitlement, error) {
 	row := q.db.QueryRow(ctx, getActiveVPNEntitlement, userID)
+	var i VpnEntitlement
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Plan,
+		&i.Status,
+		&i.MaxDevices,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getVPNEntitlementByUserID = `-- name: GetVPNEntitlementByUserID :one
+SELECT id, user_id, plan, status, max_devices, expires_at, created_at, updated_at
+FROM vpn_entitlements
+WHERE user_id = $1
+LIMIT 1
+`
+
+func (q *Queries) GetVPNEntitlementByUserID(ctx context.Context, userID pgtype.UUID) (VpnEntitlement, error) {
+	row := q.db.QueryRow(ctx, getVPNEntitlementByUserID, userID)
 	var i VpnEntitlement
 	err := row.Scan(
 		&i.ID,

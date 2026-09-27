@@ -10,6 +10,10 @@ dist/
 *.out
 coverage.out
 
+# Frontend dependencies and local package-manager cache
+node_modules/
+.pnpm-store/
+
 # IDE
 .idea/
 .vscode/

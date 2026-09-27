@@ -16,6 +16,6 @@ func GenerateReality(
 		server.Port,
 		url.QueryEscape(server.PublicKey),
 		server.ShortID,
-		server.Host,
+		server.RealityServerName(),
 	)
 }

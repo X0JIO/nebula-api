@@ -79,6 +79,49 @@ func (h *HTTPController) Restart(
 	w.WriteHeader(http.StatusOK)
 }
 
+func (h *HTTPController) Deploy(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	if err := h.service.Deploy(r.Context()); err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *HTTPController) DeployAndReload(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	if err := h.service.Deploy(r.Context()); err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	if err := h.service.Reload(r.Context()); err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
 func (h *HTTPController) Reload(
 	w http.ResponseWriter,
 	r *http.Request,

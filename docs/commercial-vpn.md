@@ -209,7 +209,4 @@ curl -s http://localhost:8080/api/v1/admin/vpn/entitlements \
 ## Next commercial pieces
 
 - Payment provider webhook that calls the entitlement upsert path.
-- Public pricing/plans endpoint for apps.
-- Admin endpoint to list VPN entitlements.
-- Background expiry job that syncs Xray when access expires.
-- Usage accounting from Xray stats.
+- Payment provider reconciliation and refund handling.

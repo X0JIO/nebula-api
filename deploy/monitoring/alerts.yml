@@ -1,0 +1,21 @@
+groups:
+  - name: nebula
+    rules:
+      - alert: NebulaAPIDown
+        expr: up{job="nebula-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nebula API is unavailable"
+
+      - alert: NebulaHighErrorRate
+        expr: |
+          sum(rate(nebula_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(nebula_http_requests_total[5m])), 0.001) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nebula API 5xx rate is above 5%"

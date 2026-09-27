@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -102,6 +104,8 @@ func (s *Service) Create(
 		req.Host,
 		req.Port,
 		req.Country,
+		req.PublicKey,
+		req.ShortID,
 	); err != nil {
 		return db.VpnServer{}, err
 	}
@@ -163,6 +167,8 @@ func (s *Service) Update(
 		req.Host,
 		req.Port,
 		req.Country,
+		req.PublicKey,
+		req.ShortID,
 	); err != nil {
 		return db.VpnServer{}, err
 	}
@@ -233,6 +239,8 @@ func validateServer(
 	host string,
 	port int,
 	country string,
+	publicKey string,
+	shortID string,
 ) error {
 
 	if name == "" {
@@ -249,6 +257,22 @@ func validateServer(
 
 	if country == "" {
 		return fmt.Errorf("server country is required")
+	}
+
+	if publicKey != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(publicKey)
+		if err != nil || len(decoded) != 32 {
+			return fmt.Errorf("invalid reality public key")
+		}
+	}
+
+	if shortID != "" {
+		if len(shortID)%2 != 0 || len(shortID) > 16 {
+			return fmt.Errorf("invalid reality short id")
+		}
+		if _, err := hex.DecodeString(shortID); err != nil {
+			return fmt.Errorf("invalid reality short id")
+		}
 	}
 
 	return nil

@@ -278,6 +278,26 @@ func TestServiceCreateValidation(t *testing.T) {
 				Port: 443,
 			},
 		},
+		{
+			name: "invalid reality public key",
+			req: CreateRequest{
+				Name:      "Germany",
+				Host:      "vpn.example.com",
+				Port:      443,
+				Country:   "DE",
+				PublicKey: "updated-public-key",
+			},
+		},
+		{
+			name: "invalid reality short id",
+			req: CreateRequest{
+				Name:    "Germany",
+				Host:    "vpn.example.com",
+				Port:    443,
+				Country: "DE",
+				ShortID: "not-hex",
+			},
+		},
 	}
 
 	for _, tt := range tests {

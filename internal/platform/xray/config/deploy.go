@@ -8,6 +8,18 @@ type ClientProvider interface {
 	) ([]Client, error)
 }
 
+type RealityServer struct {
+	Port       int
+	PrivateKey string
+	ShortID    string
+}
+
+type RealityServerProvider interface {
+	ActiveRealityServer(
+		ctx context.Context,
+	) (RealityServer, error)
+}
+
 type Deployer struct {
 	generator *Generator
 
@@ -39,6 +51,19 @@ func NewDeployer(
 func (d *Deployer) Deploy(
 	ctx context.Context,
 ) error {
+
+	if provider, ok := d.clients.(RealityServerProvider); ok {
+		server, err := provider.ActiveRealityServer(ctx)
+		if err != nil {
+			return err
+		}
+
+		d.generator.ConfigureReality(
+			server.PrivateKey,
+			server.ShortID,
+			server.Port,
+		)
+	}
 
 	clients, err := d.clients.ListClients(ctx)
 

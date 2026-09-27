@@ -7,7 +7,17 @@ import (
 )
 
 type Generator struct {
-	Reality *reality.Credentials
+	Reality    *reality.Credentials
+	Port       int
+	ServerName string
+	Dest       string
+	AccessLog  string
+	ErrorLog   string
+}
+
+func (g *Generator) ConfigureLogs(accessLog, errorLog string) {
+	g.AccessLog = accessLog
+	g.ErrorLog = errorLog
 }
 
 func (g *Generator) GenerateConfig(
@@ -26,7 +36,28 @@ func NewGenerator(
 ) *Generator {
 
 	return &Generator{
-		Reality: credentials,
+		Reality:    credentials,
+		Port:       443,
+		ServerName: "www.cloudflare.com",
+		Dest:       "www.cloudflare.com:443",
+	}
+}
+
+func (g *Generator) ConfigureReality(
+	privateKey string,
+	shortID string,
+	port int,
+) {
+	if privateKey != "" {
+		g.Reality.PrivateKey = privateKey
+	}
+
+	if shortID != "" {
+		g.Reality.ShortID = shortID
+	}
+
+	if port > 0 {
+		g.Port = port
 	}
 }
 
@@ -51,21 +82,67 @@ func (g *Generator) Generate(
 			map[string]any{
 				"id":    client.ID,
 				"email": client.Email,
+				"flow":  "xtls-rprx-vision",
 			},
 		)
 	}
 
-	cfg := map[string]any{
+	logConfig := map[string]any{"loglevel": "info"}
+	if g.AccessLog != "" {
+		logConfig["access"] = g.AccessLog
+	}
+	if g.ErrorLog != "" {
+		logConfig["error"] = g.ErrorLog
+	}
 
-		"log": map[string]any{
-			"loglevel": "warning",
+	cfg := map[string]any{
+		"api": map[string]any{
+			"tag": "api",
+			"services": []string{
+				"HandlerService",
+				"LoggerService",
+				"StatsService",
+			},
+		},
+
+		"log": logConfig,
+
+		"dns": map[string]any{
+			"servers": []string{
+				"1.1.1.1",
+				"8.8.8.8",
+			},
+		},
+
+		"stats": map[string]any{},
+
+		"policy": map[string]any{
+			"levels": map[string]any{
+				"0": map[string]any{
+					"statsUserUplink":   true,
+					"statsUserDownlink": true,
+					"statsUserOnline":   true,
+				},
+			},
 		},
 
 		"inbounds": []any{
+			map[string]any{
+				"tag":      "api",
+				"listen":   "127.0.0.1",
+				"port":     10085,
+				"protocol": "dokodemo-door",
+				"settings": map[string]any{
+					"address": "127.0.0.1",
+				},
+			},
 
 			map[string]any{
+				"tag": "vless-reality",
 
-				"port": 443,
+				"port": g.Port,
+
+				"listen": "0.0.0.0",
 
 				"protocol": "vless",
 
@@ -86,10 +163,10 @@ func (g *Generator) Generate(
 
 						"show": false,
 
-						"dest": "www.cloudflare.com:443",
+						"dest": g.Dest,
 
 						"serverNames": []string{
-							"www.cloudflare.com",
+							g.ServerName,
 						},
 
 						"privateKey": g.Reality.PrivateKey,
@@ -99,6 +176,16 @@ func (g *Generator) Generate(
 						},
 					},
 				},
+
+				"sniffing": map[string]any{
+					"enabled": true,
+					"destOverride": []string{
+						"http",
+						"tls",
+						"quic",
+					},
+					"routeOnly": false,
+				},
 			},
 		},
 
@@ -106,6 +193,16 @@ func (g *Generator) Generate(
 
 			map[string]any{
 				"protocol": "freedom",
+			},
+		},
+
+		"routing": map[string]any{
+			"rules": []any{
+				map[string]any{
+					"type":        "field",
+					"inboundTag":  []string{"api"},
+					"outboundTag": "api",
+				},
 			},
 		},
 	}

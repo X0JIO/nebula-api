@@ -19,6 +19,16 @@ type Comment struct {
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
+type AdminAuditLog struct {
+	ID          pgtype.UUID        `json:"id"`
+	ActorUserID pgtype.UUID        `json:"actor_user_id"`
+	Action      string             `json:"action"`
+	TargetType  string             `json:"target_type"`
+	TargetID    pgtype.UUID        `json:"target_id"`
+	Metadata    []byte             `json:"metadata"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type Device struct {
 	ID          pgtype.UUID        `json:"id"`
 	UserID      pgtype.UUID        `json:"user_id"`

@@ -1,0 +1,19 @@
+[Unit]
+Description=Backup Nebula PostgreSQL database
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Environment=POSTGRES_DB=nebula
+Environment=POSTGRES_USER=nebula
+Environment=BACKUP_DIR=/var/backups/nebula
+Environment=BACKUP_RETENTION_DAYS=14
+ExecStart=/opt/nebula-api/scripts/backup-postgres.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/nebula

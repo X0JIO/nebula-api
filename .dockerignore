@@ -1,0 +1,10 @@
+.git
+.env
+bin
+dist
+tmp
+*.test
+*.out
+coverage.out
+xray.generated.json
+postgres_data

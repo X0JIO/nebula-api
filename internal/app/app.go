@@ -4,16 +4,19 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
 
 	"github.com/X0JIO/nebula-api/internal/modules/admin"
 	"github.com/X0JIO/nebula-api/internal/modules/auth"
+	"github.com/X0JIO/nebula-api/internal/modules/billing"
 	"github.com/X0JIO/nebula-api/internal/modules/comments"
 	"github.com/X0JIO/nebula-api/internal/modules/devices"
 	"github.com/X0JIO/nebula-api/internal/modules/projects"
 	"github.com/X0JIO/nebula-api/internal/modules/sessions"
 	"github.com/X0JIO/nebula-api/internal/modules/tasks"
+	"github.com/X0JIO/nebula-api/internal/modules/usage"
 	"github.com/X0JIO/nebula-api/internal/modules/users"
 	"github.com/X0JIO/nebula-api/internal/modules/vpn"
 	"github.com/X0JIO/nebula-api/internal/modules/vpn/provision"
@@ -42,12 +45,16 @@ type App struct {
 	Users *users.Service
 	Auth  *auth.Service
 
-	VPN *vpn.Service
+	VPN               *vpn.Service
+	VPNExpiryWorker   *vpn.ExpiryWorker
+	VPNUsage          *usage.Service
+	BillingReconciler *billing.ReconciliationWorker
 
 	XrayDeployer *xrayconfig.Deployer
 
 	UserHandler      *users.Handler
 	AdminHandler     *admin.Handler
+	BillingHandler   *billing.Handler
 	ProjectsHandler  *projects.Handler
 	TasksHandler     *tasks.Handler
 	CommentsHandler  *comments.Handler
@@ -125,6 +132,7 @@ func New() (*App, error) {
 	xrayGenerator := xrayconfig.NewGenerator(
 		realityCredentials,
 	)
+	xrayGenerator.ConfigureLogs(cfg.Xray.AccessLog, cfg.Xray.ErrorLog)
 
 	writer := xray.NewConfigWriter(
 		cfg.Xray.ConfigPath,
@@ -144,6 +152,7 @@ func New() (*App, error) {
 		xrayProcess,
 		xrayClient,
 		configService,
+		xrayDeployer,
 	)
 
 	xrayHandler := xray.NewHTTPHandler(
@@ -174,11 +183,13 @@ func New() (*App, error) {
 		writer,
 	)
 
-	reconciler := provision.NewReconciler(
+	reconciler := provision.NewReconciler(xrayService)
+
+	vpnExpiryWorker := vpn.NewExpiryWorker(
 		queries,
-		xrayGenerator,
-		writer,
-		xrayService,
+		reconciler,
+		cfg.Xray.EntitlementSyncInterval,
+		log,
 	)
 
 	vpnService := vpn.NewService(
@@ -188,6 +199,23 @@ func New() (*App, error) {
 		reconciler,
 		vpnServerRepository,
 		userRepository,
+	)
+
+	usageRepository := usage.NewRepository(database.Pool)
+	usageStatsSource := interface {
+		Stats(context.Context, string) (*xray.UserStats, error)
+	}(vpnSync)
+	if cfg.Xray.Enabled && cfg.Xray.BinaryPath != "" {
+		usageStatsSource = xray.NewCLIStatsService(
+			cfg.Xray.BinaryPath,
+			cfg.Xray.StatsAddress,
+		)
+	}
+	vpnUsage := usage.NewService(
+		usageRepository,
+		usageStatsSource,
+		cfg.Xray.UsageSyncInterval,
+		log,
 	)
 
 	vpnHandler := vpn.NewHandler(
@@ -268,11 +296,39 @@ func New() (*App, error) {
 	adminService := admin.NewService(
 		adminRepository,
 		reconciler,
-		vpnSync,
+		vpnUsage,
+		vpnUsage,
 	)
 
 	adminHandler := admin.NewHandler(
 		adminService,
+	)
+
+	billingRepository := billing.NewRepository(
+		database.Pool,
+	)
+
+	billingService := billing.NewService(
+		billingRepository,
+		reconciler,
+	)
+
+	yooKassaClient := billing.NewYooKassaClient(
+		cfg.Billing.YooKassaShopID,
+		cfg.Billing.YooKassaSecretKey,
+		cfg.Billing.YooKassaAPIURL,
+		cfg.Billing.WebhookTimeout,
+	)
+	billingReconciler := billing.NewReconciliationWorker(
+		billingService,
+		yooKassaClient,
+		cfg.Billing.ReconcileInterval,
+		log,
+	)
+	billingHandler := billing.NewHandler(
+		billingService,
+		cfg.Billing.ReturnURL,
+		yooKassaClient,
 	)
 
 	projectsRepository := projects.NewRepository(
@@ -328,10 +384,20 @@ func New() (*App, error) {
 	server := httpserver.New(
 		cfg.App.Host,
 		strconv.Itoa(cfg.App.Port),
+		middleware.NewSecurity(middleware.SecurityConfig{
+			AllowedOrigins: strings.Split(cfg.Security.AllowedOrigins, ","),
+			TrustedProxies: strings.Split(cfg.Security.TrustedProxyCIDRs, ","),
+			AuthLimit:      cfg.Security.AuthRateLimit,
+			PublicLimit:    cfg.Security.PublicRateLimit,
+			Window:         cfg.Security.RateLimitWindow,
+			MaxBodyBytes:   cfg.Security.MaxBodyBytes,
+		}),
+		middleware.NewMetrics(),
 
 		userHandler,
 		authHandler,
 		adminHandler,
+		billingHandler,
 
 		projectsHandler,
 		tasksHandler,
@@ -354,14 +420,18 @@ func New() (*App, error) {
 		Postgres: database,
 		Redis:    cache,
 
-		Users: userService,
-		Auth:  authService,
-		VPN:   vpnService,
+		Users:             userService,
+		Auth:              authService,
+		VPN:               vpnService,
+		VPNExpiryWorker:   vpnExpiryWorker,
+		VPNUsage:          vpnUsage,
+		BillingReconciler: billingReconciler,
 
 		XrayDeployer: xrayDeployer,
 
-		UserHandler:  userHandler,
-		AdminHandler: adminHandler,
+		UserHandler:    userHandler,
+		AdminHandler:   adminHandler,
+		BillingHandler: billingHandler,
 
 		ProjectsHandler: projectsHandler,
 		TasksHandler:    tasksHandler,
@@ -386,6 +456,16 @@ func (a *App) Run(ctx context.Context) error {
 	defer a.Redis.Close()
 
 	errCh := make(chan error, 1)
+
+	if a.VPNExpiryWorker != nil {
+		go a.VPNExpiryWorker.Run(ctx)
+	}
+	if a.VPNUsage != nil {
+		go a.VPNUsage.Run(ctx)
+	}
+	if a.BillingReconciler != nil {
+		go a.BillingReconciler.Run(ctx)
+	}
 
 	go func() {
 

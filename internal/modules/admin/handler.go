@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -289,6 +290,25 @@ func (h *Handler) VPNDashboard(
 	)
 }
 
+func (h *Handler) VPNUsageHistory(w http.ResponseWriter, r *http.Request) {
+	days := 30
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 366 {
+			http.Error(w, "days must be between 1 and 366", http.StatusBadRequest)
+			return
+		}
+		days = value
+	}
+
+	items, err := h.service.VPNUsageHistory(r.Context(), days)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
 // ListVPNEntitlements godoc
 //
 //	@Summary		List VPN entitlements
@@ -318,6 +338,96 @@ func (h *Handler) ListVPNEntitlements(
 		w,
 		http.StatusOK,
 		entitlements,
+	)
+}
+
+// ListAuditLogs godoc
+//
+//	@Summary		List admin audit logs
+//	@Description	Get latest admin audit events
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			limit	query		int	false	"Limit"
+//	@Success		200		{array}	AuditLogResponse
+//	@Failure		403		{string}	string
+//	@Router			/admin/audit [get]
+func (h *Handler) ListAuditLogs(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	limit := int32(50)
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil {
+			http.Error(
+				w,
+				"invalid limit",
+				http.StatusBadRequest,
+			)
+			return
+		}
+
+		limit = int32(value)
+	}
+
+	logs, err := h.service.ListAuditLogs(
+		r.Context(),
+		limit,
+	)
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		logs,
+	)
+}
+
+// VPNConnection godoc
+//
+//	@Summary		Get VPN connection bundle
+//	@Description	Get public connection parameters, subscription URLs, devices, and configs for a user
+//	@Tags			Admin
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			id	path		string	true	"User ID"
+//	@Success		200	{object}	VPNConnectionResponse
+//	@Failure		400	{string}	string
+//	@Failure		403	{string}	string
+//	@Router			/admin/users/{id}/vpn-connection [get]
+func (h *Handler) VPNConnection(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+
+	id := chi.URLParam(r, "id")
+
+	connection, err := h.service.VPNConnection(
+		r.Context(),
+		id,
+	)
+	if err != nil {
+		http.Error(
+			w,
+			err.Error(),
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	writeJSON(
+		w,
+		http.StatusOK,
+		connection,
 	)
 }
 

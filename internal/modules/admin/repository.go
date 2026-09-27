@@ -139,3 +139,51 @@ func (r *Repository) ListVPNEntitlements(
 
 	return r.queries.ListAdminVPNEntitlements(ctx)
 }
+
+func (r *Repository) GetVPNEntitlementByUserID(
+	ctx context.Context,
+	userID pgtype.UUID,
+) (db.VpnEntitlement, error) {
+
+	return r.queries.GetVPNEntitlementByUserID(ctx, userID)
+}
+
+func (r *Repository) GetVPNUserByUserID(
+	ctx context.Context,
+	userID pgtype.UUID,
+) (db.VpnUser, error) {
+
+	return r.queries.GetVPNUserByUserID(ctx, userID)
+}
+
+func (r *Repository) ListVPNDevices(
+	ctx context.Context,
+	vpnUserID pgtype.UUID,
+) ([]db.VpnDevice, error) {
+
+	return r.queries.ListVPNDevices(ctx, vpnUserID)
+}
+
+func (r *Repository) ListVPNConfigs(
+	ctx context.Context,
+	vpnUserID pgtype.UUID,
+) ([]db.VpnConfig, error) {
+
+	return r.queries.ListVPNConfigs(ctx, vpnUserID)
+}
+
+func (r *Repository) CreateAuditLog(
+	ctx context.Context,
+	params db.CreateAdminAuditLogParams,
+) (db.AdminAuditLog, error) {
+
+	return r.queries.CreateAdminAuditLog(ctx, params)
+}
+
+func (r *Repository) ListAuditLogs(
+	ctx context.Context,
+	limit int32,
+) ([]db.AdminAuditLog, error) {
+
+	return r.queries.ListAdminAuditLogs(ctx, limit)
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/X0JIO/nebula-api/internal/modules/admin"
 	"github.com/X0JIO/nebula-api/internal/modules/auth"
+	"github.com/X0JIO/nebula-api/internal/modules/billing"
 	"github.com/X0JIO/nebula-api/internal/modules/comments"
 	"github.com/X0JIO/nebula-api/internal/modules/devices"
 	"github.com/X0JIO/nebula-api/internal/modules/projects"
@@ -27,9 +28,12 @@ type Server struct {
 func New(
 	host string,
 	port string,
+	security *middleware.Security,
+	metrics *middleware.Metrics,
 	userHandler *users.Handler,
 	authHandler *auth.Handler,
 	adminHandler *admin.Handler,
+	billingHandler *billing.Handler,
 	projectsHandler *projects.Handler,
 	tasksHandler *tasks.Handler,
 	commentsHandler *comments.Handler,
@@ -47,9 +51,12 @@ func New(
 		http: &http.Server{
 			Addr: addr,
 			Handler: NewRouter(
+				security,
+				metrics,
 				userHandler,
 				authHandler,
 				adminHandler,
+				billingHandler,
 				projectsHandler,
 				tasksHandler,
 				commentsHandler,
@@ -61,6 +68,10 @@ func New(
 				jwtMiddleware,
 			),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		},
 	}
 }

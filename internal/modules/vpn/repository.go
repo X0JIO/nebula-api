@@ -106,6 +106,16 @@ func (r *Repository) CreateVPNUser(
 	)
 }
 
+func (r *Repository) RotateSubscriptionToken(ctx context.Context, userID, token string) (db.VpnUser, error) {
+	pgID, err := parseUUID(userID)
+	if err != nil {
+		return db.VpnUser{}, err
+	}
+	return r.queries.RotateVPNSubscriptionToken(ctx, db.RotateVPNSubscriptionTokenParams{
+		UserID: pgID, SubscriptionToken: token,
+	})
+}
+
 func (r *Repository) SaveVPNConfig(
 	ctx context.Context,
 	params db.SaveVPNConfigParams,

@@ -11,9 +11,11 @@ import (
 )
 
 type Querier interface {
+	ExpireVPNEntitlements(ctx context.Context) (int64, error)
 	ActivateVPNServer(ctx context.Context, id pgtype.UUID) (VpnServer, error)
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) error
 	CreateComment(ctx context.Context, arg CreateCommentParams) (Comment, error)
+	CreateAdminAuditLog(ctx context.Context, arg CreateAdminAuditLogParams) (AdminAuditLog, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) (Device, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error)
@@ -57,12 +59,14 @@ type Querier interface {
 	GetVPNDevice(ctx context.Context, arg GetVPNDeviceParams) (VpnDevice, error)
 	GetActiveVPNEntitlement(ctx context.Context, userID pgtype.UUID) (VpnEntitlement, error)
 	GetVPNServer(ctx context.Context, id pgtype.UUID) (VpnServer, error)
+	GetVPNEntitlementByUserID(ctx context.Context, userID pgtype.UUID) (VpnEntitlement, error)
 	GetVPNUserBySubscription(ctx context.Context, subscriptionToken string) (VpnUser, error)
 	GetVPNUserByUserID(ctx context.Context, userID pgtype.UUID) (VpnUser, error)
 	ListDevices(ctx context.Context, userID pgtype.UUID) ([]Device, error)
 	ListProjectsByUser(ctx context.Context, userID pgtype.UUID) ([]Project, error)
 	ListSessions(ctx context.Context, userID pgtype.UUID) ([]Session, error)
 	ListAdminVPNEntitlements(ctx context.Context) ([]ListAdminVPNEntitlementsRow, error)
+	ListAdminAuditLogs(ctx context.Context, limit int32) ([]AdminAuditLog, error)
 	ListTaskComments(ctx context.Context, taskID pgtype.UUID) ([]Comment, error)
 	ListTasksByAssignee(ctx context.Context, assigneeID pgtype.UUID) ([]Task, error)
 	ListTasksByProject(ctx context.Context, projectID pgtype.UUID) ([]Task, error)
@@ -79,6 +83,7 @@ type Querier interface {
 	RevokeSession(ctx context.Context, id pgtype.UUID) error
 	RevokeUserSessions(ctx context.Context, userID pgtype.UUID) error
 	RevokeVPNDevice(ctx context.Context, id pgtype.UUID) error
+	RotateVPNSubscriptionToken(ctx context.Context, arg RotateVPNSubscriptionTokenParams) (VpnUser, error)
 	SaveVPNConfig(ctx context.Context, arg SaveVPNConfigParams) (SaveVPNConfigRow, error)
 	UpdateDeviceLastSeen(ctx context.Context, arg UpdateDeviceLastSeenParams) error
 	UpdateDeviceSession(ctx context.Context, arg UpdateDeviceSessionParams) error

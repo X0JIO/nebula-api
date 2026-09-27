@@ -2,12 +2,14 @@ package httpserver
 
 import (
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/X0JIO/nebula-api/internal/modules/admin"
 	"github.com/X0JIO/nebula-api/internal/modules/auth"
+	"github.com/X0JIO/nebula-api/internal/modules/billing"
 	"github.com/X0JIO/nebula-api/internal/modules/comments"
 	"github.com/X0JIO/nebula-api/internal/modules/devices"
 	"github.com/X0JIO/nebula-api/internal/modules/health"
@@ -24,9 +26,12 @@ import (
 )
 
 func NewRouter(
+	security *middleware.Security,
+	metrics *middleware.Metrics,
 	userHandler *users.Handler,
 	authHandler *auth.Handler,
 	adminHandler *admin.Handler,
+	billingHandler *billing.Handler,
 	projectsHandler *projects.Handler,
 	tasksHandler *tasks.Handler,
 	commentsHandler *comments.Handler,
@@ -39,10 +44,22 @@ func NewRouter(
 ) http.Handler {
 
 	r := chi.NewRouter()
+	if security != nil {
+		r.Use(security.Handler)
+	}
+	if metrics != nil {
+		r.Use(metrics.Middleware)
+		r.Get("/metrics", metrics.Handler)
+	}
+
+	adminDir := "web/admin/dist"
+	if _, err := os.Stat(adminDir); err != nil {
+		adminDir = "web/admin"
+	}
 
 	adminFiles := http.StripPrefix(
 		"/admin",
-		http.FileServer(http.Dir("web/admin")),
+		http.FileServer(http.Dir(adminDir)),
 	)
 
 	r.Get("/admin", func(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +96,16 @@ func NewRouter(
 			authHandler.Login,
 		)
 
+		r.Get(
+			"/billing/plans",
+			billingHandler.PublicPlans,
+		)
+
+		r.Post(
+			"/billing/webhooks/yookassa",
+			billingHandler.YooKassaWebhook,
+		)
+
 		r.Post(
 			"/auth/refresh",
 			authHandler.Refresh,
@@ -92,6 +119,7 @@ func NewRouter(
 			r.Post("/auth/logout-all", authHandler.LogoutAll)
 
 			r.Get("/users/me", userHandler.Me)
+			r.Post("/billing/checkout", billingHandler.CreateCheckout)
 		})
 
 		// authenticated routes
@@ -203,6 +231,8 @@ func NewRouter(
 
 			r.Get("/subscription/base64", vpnHandler.SubscriptionBase64)
 
+			r.Post("/subscription/rotate", vpnHandler.RotateSubscriptionToken)
+
 			r.Delete("/account", vpnHandler.DeleteAccount)
 
 			r.Post("/devices", vpnHandler.CreateDevice)
@@ -239,6 +269,7 @@ func NewRouter(
 		r.Route("/xray", func(r chi.Router) {
 
 			r.Use(jwtMiddleware.Handler)
+			r.Use(middleware.RequireRoles("admin"))
 
 			r.Get(
 				"/status",
@@ -263,6 +294,16 @@ func NewRouter(
 			r.Post(
 				"/restart",
 				xrayHandler.Restart,
+			)
+
+			r.Post(
+				"/deploy",
+				xrayHandler.Deploy,
+			)
+
+			r.Post(
+				"/deploy-reload",
+				xrayHandler.DeployAndReload,
 			)
 
 			r.Post(
@@ -305,8 +346,43 @@ func NewRouter(
 			)
 
 			r.Get(
+				"/admin/vpn/usage",
+				adminHandler.VPNUsageHistory,
+			)
+
+			r.Get(
 				"/admin/vpn/entitlements",
 				adminHandler.ListVPNEntitlements,
+			)
+
+			r.Get(
+				"/admin/audit",
+				adminHandler.ListAuditLogs,
+			)
+
+			r.Get(
+				"/admin/billing/plans",
+				billingHandler.AdminPlans,
+			)
+
+			r.Get(
+				"/admin/billing/subscriptions",
+				billingHandler.ListSubscriptions,
+			)
+
+			r.Post(
+				"/admin/billing/subscriptions",
+				billingHandler.CreateSubscription,
+			)
+
+			r.Get(
+				"/admin/billing/invoices",
+				billingHandler.ListInvoices,
+			)
+
+			r.Post(
+				"/admin/billing/invoices",
+				billingHandler.CreateInvoice,
 			)
 
 			r.Get(
@@ -317,6 +393,11 @@ func NewRouter(
 			r.Get(
 				"/admin/users/{id}",
 				adminHandler.GetUser,
+			)
+
+			r.Get(
+				"/admin/users/{id}/vpn-connection",
+				adminHandler.VPNConnection,
 			)
 
 			r.Patch(

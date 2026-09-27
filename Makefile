@@ -1,12 +1,18 @@
 APP=nebula-api
 
-.PHONY: run build tidy fmt test up down logs
+.PHONY: run build admin-install admin-build tidy fmt test up down logs prod-up prod-down prod-logs
 
 run:
 	go run ./cmd/api
 
 build:
 	go build -o bin/$(APP) ./cmd/api
+
+admin-install:
+	npm --prefix web/admin install
+
+admin-build:
+	npm --prefix web/admin run build
 
 tidy:
 	go mod tidy
@@ -25,6 +31,15 @@ down:
 
 logs:
 	docker compose logs -f
+
+prod-up:
+	docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+
+prod-down:
+	docker compose --env-file .env.production -f docker-compose.prod.yml down
+
+prod-logs:
+	docker compose --env-file .env.production -f docker-compose.prod.yml logs -f
 
 DB_URL=postgres://nebula:nebula@localhost:5432/nebula?sslmode=disable
 

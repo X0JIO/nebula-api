@@ -3,21 +3,34 @@ package xray
 import "context"
 
 type Service struct {
-	process ProcessManager
-	client  Client
-	config  *ConfigService
+	process  ProcessManager
+	client   Client
+	config   *ConfigService
+	deployer interface {
+		Deploy(context.Context) error
+	}
 }
 
 func NewService(
 	process ProcessManager,
 	client Client,
 	config *ConfigService,
+	deployer ...interface {
+		Deploy(context.Context) error
+	},
 ) *Service {
+	var selectedDeployer interface {
+		Deploy(context.Context) error
+	}
+	if len(deployer) > 0 {
+		selectedDeployer = deployer[0]
+	}
 
 	return &Service{
-		process: process,
-		client:  client,
-		config:  config,
+		process:  process,
+		client:   client,
+		config:   config,
+		deployer: selectedDeployer,
 	}
 }
 
@@ -28,6 +41,10 @@ func (s *Service) Deploy(
 
 	if s.config == nil {
 		return nil
+	}
+
+	if s.deployer != nil {
+		return s.deployer.Deploy(ctx)
 	}
 
 	return s.config.Generate(ctx)
