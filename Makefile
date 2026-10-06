@@ -9,10 +9,10 @@ build:
 	go build -o bin/$(APP) ./cmd/api
 
 admin-install:
-	npm --prefix web/admin install
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/admin-build.ps1 -InstallOnly
 
 admin-build:
-	npm --prefix web/admin run build
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/admin-build.ps1
 
 tidy:
 	go mod tidy
