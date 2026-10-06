@@ -229,24 +229,26 @@ func New() (*App, error) {
 		xrayClient,
 	)
 
-	if err := inboundManager.EnsureDefaults(
-		context.Background(),
-	); err != nil {
+	if cfg.Xray.Enabled {
+		if err := inboundManager.EnsureDefaults(
+			context.Background(),
+		); err != nil {
 
-		log.Warn(
-			"failed to ensure default xray inbounds",
-			zap.Error(err),
-		)
-	}
+			log.Warn(
+				"failed to ensure default xray inbounds",
+				zap.Error(err),
+			)
+		}
 
-	if err := xrayDeployer.Deploy(
-		context.Background(),
-	); err != nil {
+		if err := xrayDeployer.Deploy(
+			context.Background(),
+		); err != nil {
 
-		log.Warn(
-			"failed to deploy xray config",
-			zap.Error(err),
-		)
+			log.Warn(
+				"failed to deploy xray config",
+				zap.Error(err),
+			)
+		}
 	}
 
 	// services

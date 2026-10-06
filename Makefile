@@ -1,6 +1,6 @@
 APP=nebula-api
 
-.PHONY: run build admin-install admin-build tidy fmt test up down logs prod-up prod-down prod-logs
+.PHONY: run build admin-install admin-build tidy fmt test smoke up down logs prod-up prod-down prod-logs
 
 run:
 	go run ./cmd/api
@@ -22,6 +22,9 @@ fmt:
 
 test:
 	go test ./...
+
+smoke:
+	pwsh -NoProfile -File scripts/smoke.ps1
 
 up:
 	docker compose up -d

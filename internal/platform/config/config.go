@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -149,6 +151,12 @@ func Load() (*Config, error) {
 
 	if err := env.Parse(cfg); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(cfg.App.Name) == "" {
+		return nil, errors.New("APP_NAME must not be empty")
+	}
+	if strings.TrimSpace(cfg.App.JWT.Secret) == "" {
+		return nil, errors.New("JWT_SECRET must not be empty")
 	}
 
 	return cfg, nil
