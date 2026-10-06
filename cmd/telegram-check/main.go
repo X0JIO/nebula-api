@@ -36,7 +36,7 @@ func main() {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/bot"+token+"/getUpdates", nil)
 	resp, err := client.Do(req)
 	if err != nil {
-		fatal(err.Error())
+		fatal("Telegram API is unreachable: check internet access, firewall or proxy settings")
 	}
 	defer resp.Body.Close()
 	var updates updatesResponse
@@ -60,7 +60,7 @@ func main() {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err = client.Do(req)
 	if err != nil {
-		fatal(err.Error())
+		fatal("Telegram API is unreachable while sending the test message")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

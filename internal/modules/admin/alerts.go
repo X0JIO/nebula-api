@@ -43,7 +43,7 @@ func (c *TelegramClient) Send(ctx context.Context, text string) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("telegram request failed: network error")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

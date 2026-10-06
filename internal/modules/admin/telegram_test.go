@@ -2,11 +2,19 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
+
+type failingRoundTripper struct{}
+
+func (failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("request contained a secret URL")
+}
 
 func TestTelegramClientSend(t *testing.T) {
 	called := false
@@ -33,5 +41,17 @@ func TestTelegramClientRequiresCredentials(t *testing.T) {
 	client := NewTelegramClient("", "", "", time.Second)
 	if err := client.Send(context.Background(), "test"); err == nil {
 		t.Fatal("missing credentials accepted")
+	}
+}
+
+func TestTelegramClientDoesNotExposeTokenInNetworkErrors(t *testing.T) {
+	client := NewTelegramClient("secret-token", "42", "https://example.invalid", time.Second)
+	client.client.Transport = failingRoundTripper{}
+	err := client.Send(context.Background(), "test")
+	if err == nil {
+		t.Fatal("network failure was not returned")
+	}
+	if strings.Contains(err.Error(), "secret-token") {
+		t.Fatal("token leaked in error")
 	}
 }
