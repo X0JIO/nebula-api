@@ -24,7 +24,7 @@ test:
 	go test ./...
 
 smoke:
-	pwsh -NoProfile -File scripts/smoke.ps1
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1
 
 up:
 	docker compose up -d
