@@ -22,6 +22,22 @@ type TelegramClient struct {
 	client                             *http.Client
 }
 
+type telegramUpdate struct {
+	UpdateID int64 `json:"update_id"`
+	Message  *struct {
+		Text string `json:"text"`
+		Chat struct {
+			ID int64 `json:"id"`
+		} `json:"chat"`
+		From telegramUser `json:"from"`
+	} `json:"message"`
+}
+type telegramResponse[T any] struct {
+	OK          bool   `json:"ok"`
+	Result      T      `json:"result"`
+	Description string `json:"description"`
+}
+
 func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration, miniAppURL ...string) *TelegramClient {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -43,8 +59,11 @@ func (c *TelegramClient) SendAlert(ctx context.Context, alert notificationPayloa
 	if !c.Configured() {
 		return errors.New("telegram is not configured")
 	}
-	bodyData := map[string]any{"chat_id": c.chatID, "text": formatAlert(alert), "parse_mode": "HTML", "disable_web_page_preview": true}
-	if strings.HasPrefix(c.miniAppURL, "https://") {
+	return c.sendTo(ctx, c.chatID, formatAlert(alert), true)
+}
+func (c *TelegramClient) sendTo(ctx context.Context, chatID string, text string, withAppButton bool) error {
+	bodyData := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true}
+	if withAppButton && strings.HasPrefix(c.miniAppURL, "https://") {
 		bodyData["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{"text": "Открыть панель", "web_app": map[string]string{"url": c.miniAppURL}}}}}
 	}
 	body, _ := json.Marshal(bodyData)
@@ -60,6 +79,46 @@ func (c *TelegramClient) SendAlert(ctx context.Context, alert notificationPayloa
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("telegram returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramUpdate, error) {
+	body, _ := json.Marshal(map[string]any{"offset": offset, "timeout": 5, "allowed_updates": []string{"message"}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/getUpdates", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, errors.New("telegram polling failed: network error")
+	}
+	defer resp.Body.Close()
+	var result telegramResponse[[]telegramUpdate]
+	if json.NewDecoder(resp.Body).Decode(&result) != nil || !result.OK {
+		return nil, fmt.Errorf("telegram getUpdates returned HTTP %d", resp.StatusCode)
+	}
+	return result.Result, nil
+}
+
+func (c *TelegramClient) configureMenu(ctx context.Context) error {
+	if !strings.HasPrefix(c.miniAppURL, "https://") {
+		return nil
+	}
+	body, _ := json.Marshal(map[string]any{"menu_button": map[string]any{"type": "web_app", "text": "Управление", "web_app": map[string]string{"url": c.miniAppURL}}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/setChatMenuButton", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return errors.New("telegram menu configuration failed: network error")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("telegram setChatMenuButton returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -196,18 +255,27 @@ type AlertWorker struct {
 	enabled  bool
 	interval time.Duration
 	logger   *zap.Logger
+	access   *TelegramAccess
 }
 
-func NewAlertWorker(repo *Repository, t *TelegramClient, enabled bool, interval time.Duration, logger *zap.Logger) *AlertWorker {
+func NewAlertWorker(repo *Repository, t *TelegramClient, enabled bool, interval time.Duration, logger *zap.Logger, access ...*TelegramAccess) *AlertWorker {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
-	return &AlertWorker{repo: repo, telegram: t, enabled: enabled, interval: interval, logger: logger}
+	w := &AlertWorker{repo: repo, telegram: t, enabled: enabled, interval: interval, logger: logger}
+	if len(access) > 0 {
+		w.access = access[0]
+	}
+	return w
 }
 func (w *AlertWorker) Run(ctx context.Context) {
 	if !w.enabled {
 		return
 	}
+	if err := w.telegram.configureMenu(ctx); err != nil {
+		w.logger.Warn("failed to configure Telegram menu", zap.Error(err))
+	}
+	go w.pollCommands(ctx)
 	w.tick(ctx)
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
@@ -219,6 +287,107 @@ func (w *AlertWorker) Run(ctx context.Context) {
 			w.tick(ctx)
 		}
 	}
+}
+
+func (w *AlertWorker) pollCommands(ctx context.Context) {
+	var offset int64
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		updates, err := w.telegram.updates(ctx, offset)
+		if err != nil {
+			w.logger.Warn("Telegram command polling failed", zap.Error(err))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+				continue
+			}
+		}
+		for _, update := range updates {
+			if update.UpdateID >= offset {
+				offset = update.UpdateID + 1
+			}
+			if update.Message == nil || w.access == nil || !w.access.IsAdmin(update.Message.From.ID) {
+				continue
+			}
+			w.handleCommand(ctx, fmt.Sprint(update.Message.Chat.ID), strings.Fields(update.Message.Text))
+		}
+	}
+}
+
+func (w *AlertWorker) handleCommand(ctx context.Context, chatID string, fields []string) {
+	if len(fields) == 0 {
+		return
+	}
+	command := strings.Split(fields[0], "@")[0]
+	var text string
+	button := true
+	switch command {
+	case "/start", "/help":
+		text = "<b>Nebula VPN Control</b>\n\n/status — состояние узлов\n/incidents — активные ошибки\n/scan — запустить проверку"
+		if !strings.HasPrefix(w.telegram.miniAppURL, "https://") {
+			text += "\n\n⚠️ Mini App URL пока не настроен."
+		}
+	case "/status":
+		text = w.statusMessage(ctx)
+	case "/incidents":
+		text = w.incidentsMessage(ctx)
+	case "/scan":
+		count, err := w.repo.ScanIncidents(ctx)
+		if err != nil {
+			text = "❌ Проверка не выполнена: " + html.EscapeString(err.Error())
+		} else {
+			text = fmt.Sprintf("✅ Проверка завершена. Изменений: %d", count)
+		}
+	default:
+		return
+	}
+	if err := w.telegram.sendTo(ctx, chatID, text, button); err != nil {
+		w.logger.Warn("failed to answer Telegram command", zap.Error(err))
+	}
+}
+
+func (w *AlertWorker) statusMessage(ctx context.Context) string {
+	rows, err := w.repo.pool.Query(ctx, `SELECT n.name,CASE WHEN m.collected_at IS NULL OR m.collected_at<now()-interval '90 seconds' THEN 'offline' WHEN GREATEST(m.cpu_percent,m.memory_percent,m.disk_percent)>=90 THEN 'degraded' ELSE 'online' END FROM vpn_servers n LEFT JOIN LATERAL(SELECT * FROM vpn_node_metrics WHERE node_id=n.id ORDER BY collected_at DESC LIMIT 1)m ON true ORDER BY n.name`)
+	if err != nil {
+		return "❌ Не удалось получить состояние"
+	}
+	defer rows.Close()
+	lines := []string{"<b>Состояние VPN-узлов</b>"}
+	for rows.Next() {
+		var name, state string
+		if rows.Scan(&name, &state) == nil {
+			icon := "✅"
+			if state == "offline" {
+				icon = "🔴"
+			} else if state == "degraded" {
+				icon = "⚠️"
+			}
+			lines = append(lines, icon+" "+html.EscapeString(name)+" — "+state)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+func (w *AlertWorker) incidentsMessage(ctx context.Context) string {
+	rows, err := w.repo.pool.Query(ctx, `SELECT n.name,i.kind,i.opened_at FROM vpn_incidents i JOIN vpn_servers n ON n.id=i.node_id WHERE i.status<>'resolved' ORDER BY i.opened_at DESC LIMIT 10`)
+	if err != nil {
+		return "❌ Не удалось получить инциденты"
+	}
+	defer rows.Close()
+	lines := []string{"<b>Активные инциденты</b>"}
+	for rows.Next() {
+		var name, kind string
+		var opened time.Time
+		if rows.Scan(&name, &kind, &opened) == nil {
+			lines = append(lines, "• "+html.EscapeString(name)+" — "+html.EscapeString(kind)+" ("+opened.Format("15:04")+")")
+		}
+	}
+	if len(lines) == 1 {
+		lines = append(lines, "✅ Активных ошибок нет")
+	}
+	return strings.Join(lines, "\n")
 }
 func (w *AlertWorker) tick(ctx context.Context) {
 	if _, err := w.repo.ScanIncidents(ctx); err != nil {

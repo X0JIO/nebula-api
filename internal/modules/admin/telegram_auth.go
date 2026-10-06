@@ -91,6 +91,14 @@ func (a *TelegramAccess) Validate(raw string) (telegramUser, error) {
 	return user, nil
 }
 
+func (a *TelegramAccess) IsAdmin(id int64) bool {
+	if a == nil {
+		return false
+	}
+	_, ok := a.adminIDs[id]
+	return ok
+}
+
 func (h *Handler) TelegramAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := r.Header.Get("X-Telegram-Init-Data")

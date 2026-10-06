@@ -312,7 +312,7 @@ func New() (*App, error) {
 		cfg.Alerts.TelegramAPIURL,
 		cfg.Alerts.RequestTimeout,
 		cfg.Alerts.MiniAppURL,
-	), cfg.Alerts.Enabled, cfg.Alerts.Interval, log)
+	), cfg.Alerts.Enabled, cfg.Alerts.Interval, log, telegramAccess)
 
 	billingRepository := billing.NewRepository(
 		database.Pool,
