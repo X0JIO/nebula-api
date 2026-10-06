@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { resolve } from "node:path";
 
 export default defineConfig({
   base: "/admin/",
@@ -8,7 +9,10 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      input: "index.vite.html",
+      input: {
+        admin: resolve(__dirname, "index.vite.html"),
+        telegram: resolve(__dirname, "telegram.vite.html"),
+      },
     },
   },
 });

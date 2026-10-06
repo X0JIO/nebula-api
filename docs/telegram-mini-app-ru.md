@@ -1,0 +1,44 @@
+# Telegram-бот и Mini App
+
+## Возможности
+
+- структурированные уведомления об offline/degraded узлах и восстановлении;
+- имя и ID узла, тип и критичность события, CPU/RAM/disk, число сессий и время;
+- кнопка открытия панели из уведомления;
+- просмотр узлов, метрик и активных инцидентов;
+- подтверждение инцидента и ручная проверка;
+- переключение режима узла: active, maintenance, drain, disabled;
+- аудит управляющих действий.
+
+## Безопасность
+
+Mini App отправляет `Telegram.WebApp.initData` в заголовке `X-Telegram-Init-Data`. API проверяет HMAC-SHA-256 подпись, срок данных и Telegram user ID. Значения из `initDataUnsafe` не используются. JWT и токен бота в браузер не передаются.
+
+## Настройка
+
+Mini App требует публичный HTTPS URL. Локальный `http://localhost` подходит только для просмотра интерфейса в браузере, но не для запуска внутри Telegram.
+
+```env
+ALERTS_ENABLED=true
+TELEGRAM_BOT_TOKEN=token-from-botfather
+TELEGRAM_CHAT_ID=810974295
+TELEGRAM_ADMIN_IDS=810974295
+TELEGRAM_MINI_APP_URL=https://vpn.example.com/telegram/
+TELEGRAM_INIT_DATA_MAX_AGE=10m
+```
+
+Несколько администраторов указываются через запятую в `TELEGRAM_ADMIN_IDS`.
+
+В `@BotFather` откройте `/mybots`, выберите бота, затем **Bot Settings → Menu Button → Configure menu button** и укажите тот же HTTPS URL. После сборки frontend и перезапуска API панель будет доступна из меню бота и из новых incident-уведомлений.
+
+```powershell
+make admin-build
+go run ./cmd/api
+```
+
+Для проверки backend:
+
+```powershell
+go test ./...
+make smoke
+```

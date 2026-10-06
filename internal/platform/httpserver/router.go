@@ -75,9 +75,28 @@ func NewRouter(
 		adminFiles.ServeHTTP(w, r)
 	})
 
+	telegramPage := "web/admin/dist/telegram.vite.html"
+	if _, err := os.Stat(telegramPage); err != nil {
+		telegramPage = "web/admin/telegram.vite.html"
+	}
+	r.Get("/telegram", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/telegram/", http.StatusMovedPermanently)
+	})
+	r.Get("/telegram/", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, telegramPage)
+	})
+
 	r.Get("/swagger/*", httpSwagger.WrapHandler)
 
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Route("/telegram", func(r chi.Router) {
+			r.Use(adminHandler.TelegramAuth)
+			r.Get("/operations", adminHandler.Operations)
+			r.Get("/incidents", adminHandler.ListIncidents)
+			r.Post("/incidents/scan", adminHandler.ScanIncidents)
+			r.Post("/incidents/{id}/acknowledge", adminHandler.AcknowledgeIncident)
+			r.Put("/nodes/{id}/status", adminHandler.SetNodeStatus)
+		})
 
 		// public routes
 

@@ -55,3 +55,10 @@ func TestTelegramClientDoesNotExposeTokenInNetworkErrors(t *testing.T) {
 		t.Fatal("token leaked in error")
 	}
 }
+
+func TestFormatAlertEscapesUserControlledValues(t *testing.T) {
+	text := formatAlert(notificationPayload{Event: "incident", Severity: "critical", NodeName: "<node>", Kind: "offline", Message: "bad & down"})
+	if strings.Contains(text, "<node>") || !strings.Contains(text, "&lt;node&gt;") {
+		t.Fatalf("unsafe formatted alert: %s", text)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,25 +18,36 @@ import (
 )
 
 type TelegramClient struct {
-	token, chatID, baseURL string
-	client                 *http.Client
+	token, chatID, baseURL, miniAppURL string
+	client                             *http.Client
 }
 
-func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration) *TelegramClient {
+func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration, miniAppURL ...string) *TelegramClient {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	if baseURL == "" {
 		baseURL = "https://api.telegram.org"
 	}
-	return &TelegramClient{token: strings.TrimSpace(token), chatID: strings.TrimSpace(chatID), baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: timeout}}
+	appURL := ""
+	if len(miniAppURL) > 0 {
+		appURL = strings.TrimSpace(miniAppURL[0])
+	}
+	return &TelegramClient{token: strings.TrimSpace(token), chatID: strings.TrimSpace(chatID), baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout}}
 }
 func (c *TelegramClient) Configured() bool { return c != nil && c.token != "" && c.chatID != "" }
 func (c *TelegramClient) Send(ctx context.Context, text string) error {
+	return c.SendAlert(ctx, notificationPayload{Message: text})
+}
+func (c *TelegramClient) SendAlert(ctx context.Context, alert notificationPayload) error {
 	if !c.Configured() {
 		return errors.New("telegram is not configured")
 	}
-	body, _ := json.Marshal(map[string]string{"chat_id": c.chatID, "text": text})
+	bodyData := map[string]any{"chat_id": c.chatID, "text": formatAlert(alert), "parse_mode": "HTML", "disable_web_page_preview": true}
+	if strings.HasPrefix(c.miniAppURL, "https://") {
+		bodyData["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{"text": "Открыть панель", "web_app": map[string]string{"url": c.miniAppURL}}}}}
+	}
+	body, _ := json.Marshal(bodyData)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -53,8 +65,48 @@ func (c *TelegramClient) Send(ctx context.Context, text string) error {
 }
 
 type notificationPayload struct {
-	Message string `json:"message"`
+	Event          string    `json:"event,omitempty"`
+	Severity       string    `json:"severity,omitempty"`
+	NodeID         string    `json:"node_id,omitempty"`
+	NodeName       string    `json:"node_name,omitempty"`
+	Kind           string    `json:"kind,omitempty"`
+	Message        string    `json:"message"`
+	CPUPercent     float64   `json:"cpu_percent,omitempty"`
+	MemoryPercent  float64   `json:"memory_percent,omitempty"`
+	DiskPercent    float64   `json:"disk_percent,omitempty"`
+	ActiveSessions int       `json:"active_sessions,omitempty"`
+	OccurredAt     time.Time `json:"occurred_at,omitempty"`
 }
+
+func formatAlert(a notificationPayload) string {
+	title := "⚠️ Событие Nebula VPN"
+	if a.Event == "recovery" {
+		title = "✅ Узел восстановлен"
+	} else if a.Severity == "critical" {
+		title = "🔴 Критическая ошибка"
+	}
+	lines := []string{"<b>" + title + "</b>"}
+	if a.NodeName != "" {
+		lines = append(lines, "<b>Узел:</b> "+html.EscapeString(a.NodeName))
+	}
+	if a.Kind != "" {
+		lines = append(lines, "<b>Тип:</b> "+html.EscapeString(a.Kind))
+	}
+	if a.Message != "" {
+		lines = append(lines, "<b>Описание:</b> "+html.EscapeString(a.Message))
+	}
+	if a.CPUPercent > 0 || a.MemoryPercent > 0 || a.DiskPercent > 0 {
+		lines = append(lines, fmt.Sprintf("<b>Нагрузка:</b> CPU %.1f%% · RAM %.1f%% · Disk %.1f%%", a.CPUPercent, a.MemoryPercent, a.DiskPercent))
+	}
+	if a.ActiveSessions > 0 {
+		lines = append(lines, fmt.Sprintf("<b>Сессии:</b> %d", a.ActiveSessions))
+	}
+	if !a.OccurredAt.IsZero() {
+		lines = append(lines, "<b>Время:</b> "+a.OccurredAt.Format("02.01.2006 15:04:05 MST"))
+	}
+	return strings.Join(lines, "\n")
+}
+
 type outboxItem struct {
 	ID       uuid.UUID
 	Payload  notificationPayload
@@ -70,19 +122,21 @@ func (r *Repository) ScanIncidents(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT n.id,n.name,CASE WHEN m.collected_at IS NULL OR m.collected_at < now()-interval '90 seconds' THEN 'offline' WHEN GREATEST(m.cpu_percent,m.memory_percent,m.disk_percent)>=90 THEN 'degraded' ELSE 'online' END health FROM vpn_servers n LEFT JOIN LATERAL(SELECT * FROM vpn_node_metrics WHERE node_id=n.id ORDER BY collected_at DESC LIMIT 1)m ON true WHERE n.status NOT IN('disabled','inactive')`)
+	rows, err := tx.Query(ctx, `SELECT n.id,n.name,CASE WHEN m.collected_at IS NULL OR m.collected_at < now()-interval '90 seconds' THEN 'offline' WHEN GREATEST(m.cpu_percent,m.memory_percent,m.disk_percent)>=90 THEN 'degraded' ELSE 'online' END health,COALESCE(m.cpu_percent,0),COALESCE(m.memory_percent,0),COALESCE(m.disk_percent,0),COALESCE(m.active_sessions,0) FROM vpn_servers n LEFT JOIN LATERAL(SELECT * FROM vpn_node_metrics WHERE node_id=n.id ORDER BY collected_at DESC LIMIT 1)m ON true WHERE n.status NOT IN('disabled','inactive')`)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	type state struct {
-		id           uuid.UUID
-		name, health string
+		id                uuid.UUID
+		name, health      string
+		cpu, memory, disk float64
+		sessions          int
 	}
 	states := []state{}
 	for rows.Next() {
 		var s state
-		if err = rows.Scan(&s.id, &s.name, &s.health); err != nil {
+		if err = rows.Scan(&s.id, &s.name, &s.health, &s.cpu, &s.memory, &s.disk, &s.sessions); err != nil {
 			return 0, err
 		}
 		states = append(states, s)
@@ -101,7 +155,7 @@ func (r *Repository) ScanIncidents(ctx context.Context) (int64, error) {
 				if err = resolved.Scan(&iid, &kind); err != nil {
 					return 0, err
 				}
-				payload, _ := json.Marshal(notificationPayload{Message: fmt.Sprintf("Nebula VPN: node %s recovered (%s)", s.name, kind)})
+				payload, _ := json.Marshal(notificationPayload{Event: "recovery", Severity: "info", NodeID: s.id.String(), NodeName: s.name, Kind: kind, Message: "Узел снова передаёт актуальные метрики", CPUPercent: s.cpu, MemoryPercent: s.memory, DiskPercent: s.disk, ActiveSessions: s.sessions, OccurredAt: time.Now()})
 				_, err = tx.Exec(ctx, `INSERT INTO admin_notification_outbox(incident_id,event_type,payload) VALUES($1,'recovery',$2) ON CONFLICT DO NOTHING`, iid, payload)
 				if err != nil {
 					return 0, err
@@ -123,7 +177,7 @@ func (r *Repository) ScanIncidents(ctx context.Context) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		payload, _ := json.Marshal(notificationPayload{Message: incidentMessage(s.name, s.health)})
+		payload, _ := json.Marshal(notificationPayload{Event: "incident", Severity: severity, NodeID: s.id.String(), NodeName: s.name, Kind: s.health, Message: incidentMessage(s.name, s.health), CPUPercent: s.cpu, MemoryPercent: s.memory, DiskPercent: s.disk, ActiveSessions: s.sessions, OccurredAt: time.Now()})
 		_, err = tx.Exec(ctx, `INSERT INTO admin_notification_outbox(incident_id,event_type,payload) VALUES($1,'incident',$2) ON CONFLICT DO NOTHING`, iid, payload)
 		if err != nil {
 			return 0, err
@@ -180,7 +234,7 @@ func (w *AlertWorker) tick(ctx context.Context) {
 			w.logger.Warn("notification claim failed", zap.Error(err))
 			return
 		}
-		if err = w.telegram.Send(ctx, item.Payload.Message); err != nil {
+		if err = w.telegram.SendAlert(ctx, item.Payload); err != nil {
 			_ = w.retry(ctx, item, err)
 			continue
 		}

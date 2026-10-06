@@ -31,6 +31,9 @@ type AlertsConfig struct {
 	TelegramChatID   string        `env:"TELEGRAM_CHAT_ID"`
 	TelegramAPIURL   string        `env:"TELEGRAM_API_URL" envDefault:"https://api.telegram.org"`
 	RequestTimeout   time.Duration `env:"TELEGRAM_REQUEST_TIMEOUT" envDefault:"10s"`
+	MiniAppURL       string        `env:"TELEGRAM_MINI_APP_URL"`
+	AdminIDs         string        `env:"TELEGRAM_ADMIN_IDS"`
+	InitDataMaxAge   time.Duration `env:"TELEGRAM_INIT_DATA_MAX_AGE" envDefault:"10m"`
 }
 
 type SecurityConfig struct {

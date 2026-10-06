@@ -13,13 +13,18 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service        *Service
+	telegramAccess *TelegramAccess
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{
+func NewHandler(service *Service, telegramAccess ...*TelegramAccess) *Handler {
+	h := &Handler{
 		service: service,
 	}
+	if len(telegramAccess) > 0 {
+		h.telegramAccess = telegramAccess[0]
+	}
+	return h
 }
 
 type roleRequest struct {

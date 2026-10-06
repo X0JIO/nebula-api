@@ -337,6 +337,50 @@ func (h *Handler) AcknowledgeIncident(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
+func (h *Handler) SetNodeStatus(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if uuid.Validate(id) != nil {
+		http.Error(w, "invalid node id", 400)
+		return
+	}
+	var req struct {
+		Status string `json:"status"`
+	}
+	if json.NewDecoder(r.Body).Decode(&req) != nil {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	if req.Status != "active" && req.Status != "maintenance" && req.Status != "drain" && req.Status != "disabled" {
+		http.Error(w, "invalid node status", 400)
+		return
+	}
+	tx, err := h.service.repository.pool.Begin(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `UPDATE vpn_servers SET status=$2,updated_at=now() WHERE id=$1`, id, req.Status)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		http.Error(w, "node not found", 404)
+		return
+	}
+	meta, _ := json.Marshal(map[string]string{"source": "telegram", "status": req.Status})
+	if _, err = tx.Exec(r.Context(), `INSERT INTO admin_audit_logs(action,target_type,target_id,metadata) VALUES('node.status','node',$1,$2)`, id, meta); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": id, "status": req.Status})
+}
+
 func incidentMessage(node, kind string) string {
 	return fmt.Sprintf("Nebula VPN: node %s is %s", node, kind)
 }
