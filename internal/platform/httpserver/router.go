@@ -360,6 +360,16 @@ func NewRouter(
 				adminHandler.ListAuditLogs,
 			)
 
+			r.Get("/admin/nodes", adminHandler.ListNodes)
+			r.Post("/admin/nodes", adminHandler.CreateNode)
+			r.Put("/admin/nodes/{id}", adminHandler.UpdateNode)
+			r.Delete("/admin/nodes/{id}", adminHandler.DeleteNode)
+			r.Post("/admin/nodes/{id}/metrics", adminHandler.RecordNodeMetrics)
+			r.Get("/admin/operations", adminHandler.Operations)
+			r.Get("/admin/incidents", adminHandler.ListIncidents)
+			r.Post("/admin/incidents/scan", adminHandler.ScanIncidents)
+			r.Post("/admin/incidents/{id}/acknowledge", adminHandler.AcknowledgeIncident)
+
 			r.Get(
 				"/admin/billing/plans",
 				billingHandler.AdminPlans,
@@ -383,6 +393,16 @@ func NewRouter(
 			r.Post(
 				"/admin/billing/invoices",
 				billingHandler.CreateInvoice,
+			)
+
+			r.Get(
+				"/admin/billing/payments/{id}/verify",
+				billingHandler.VerifyPayment,
+			)
+
+			r.Get(
+				"/admin/billing/provider/status",
+				billingHandler.ProviderStatus,
 			)
 
 			r.Get(

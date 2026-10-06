@@ -90,14 +90,6 @@ func (s *Service) Restart(
 func (s *Service) Reload(
 	ctx context.Context,
 ) error {
-
-	if s.client != nil {
-
-		if err := s.client.Reload(ctx); err == nil {
-			return nil
-		}
-	}
-
 	return s.process.Restart(ctx)
 }
 
@@ -105,11 +97,7 @@ func (s *Service) Version(
 	ctx context.Context,
 ) (string, error) {
 
-	if s.client == nil {
-		return "unknown", nil
-	}
-
-	return s.client.Version(ctx)
+	return s.process.Version(ctx)
 }
 
 func (s *Service) Status() Status {
@@ -121,9 +109,5 @@ func (s *Service) Validate(
 	ctx context.Context,
 ) error {
 
-	if s.client == nil {
-		return nil
-	}
-
-	return s.client.Validate(ctx)
+	return s.process.Validate(ctx)
 }

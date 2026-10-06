@@ -8,12 +8,35 @@ import (
 	"strconv"
 
 	"github.com/X0JIO/nebula-api/internal/platform/web/middleware"
+	"github.com/go-chi/chi/v5"
 )
 
 type Handler struct {
 	service   *Service
 	yookassa  *YooKassaClient
 	returnURL string
+}
+
+func (h *Handler) VerifyPayment(w http.ResponseWriter, r *http.Request) {
+	verification, err := h.service.VerifyYooKassaPayment(r.Context(), chi.URLParam(r, "id"), h.yookassa)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrWebhookNotConfigured) {
+			status = http.StatusServiceUnavailable
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, http.StatusOK, verification)
+}
+
+func (h *Handler) ProviderStatus(w http.ResponseWriter, _ *http.Request) {
+	configured := h.yookassa != nil && h.yookassa.Configured()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"provider":   "yookassa",
+		"configured": configured,
+		"ready":      configured,
+	})
 }
 
 func NewHandler(service *Service, returnURL string, yookassa ...*YooKassaClient) *Handler {

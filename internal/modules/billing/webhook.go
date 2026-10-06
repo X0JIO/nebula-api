@@ -27,6 +27,10 @@ type YooKassaClient struct {
 	client    *http.Client
 }
 
+func (c *YooKassaClient) Configured() bool {
+	return c != nil && c.shopID != "" && c.secretKey != "" && c.baseURL != ""
+}
+
 func NewYooKassaClient(shopID, secretKey, baseURL string, timeout time.Duration) *YooKassaClient {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -51,6 +55,32 @@ type yooPayment struct {
 	Confirmation struct {
 		ConfirmationURL string `json:"confirmation_url"`
 	} `json:"confirmation"`
+}
+
+type PaymentVerification struct {
+	ID       string            `json:"id"`
+	Status   string            `json:"status"`
+	Paid     bool              `json:"paid"`
+	Amount   string            `json:"amount"`
+	Currency string            `json:"currency"`
+	Metadata map[string]string `json:"metadata,omitempty"`
+}
+
+func (s *Service) VerifyYooKassaPayment(ctx context.Context, id string, client *YooKassaClient) (PaymentVerification, error) {
+	if strings.TrimSpace(id) == "" {
+		return PaymentVerification{}, errors.New("payment id is required")
+	}
+	if client == nil {
+		return PaymentVerification{}, ErrWebhookNotConfigured
+	}
+	payment, err := client.payment(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return PaymentVerification{}, err
+	}
+	return PaymentVerification{
+		ID: payment.ID, Status: payment.Status, Paid: payment.Paid,
+		Amount: payment.Amount.Value, Currency: payment.Amount.Currency, Metadata: payment.Metadata,
+	}, nil
 }
 
 type yooWebhook struct {

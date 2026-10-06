@@ -6,19 +6,25 @@ import (
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Repository struct {
 	queries *db.Queries
+	pool    *pgxpool.Pool
 }
 
 func NewRepository(
 	queries *db.Queries,
+	pool ...*pgxpool.Pool,
 ) *Repository {
-
-	return &Repository{
+	r := &Repository{
 		queries: queries,
 	}
+	if len(pool) > 0 {
+		r.pool = pool[0]
+	}
+	return r
 }
 
 func (r *Repository) ListUsers(

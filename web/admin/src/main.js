@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  Activity, BadgeDollarSign, ChevronRight, CircleGauge, ClipboardCopy, CreditCard,
+  FileKey, Gauge, KeyRound, LogOut, Menu, Network, Play, Plus, RefreshCw,
+  Search, Server, ShieldCheck, Users, X, Zap,
+} from "lucide-react";
 import "../styles.css";
 
 const API = "/api/v1";
@@ -94,7 +100,7 @@ function SecretBox({ label, value }) {
     ),
     h("div", { className: "actions" },
       h("button", { className: "small ghost-dark", type: "button", onClick: () => setShown(!shown) }, shown ? "Скрыть" : "Показать"),
-      h("button", { className: "small ghost-dark", type: "button", onClick: copy, disabled: !text }, "Copy"),
+      h("button", { className: "small ghost-dark icon-text", type: "button", onClick: copy, disabled: !text }, h(ClipboardCopy, { size: 14 }), "Copy"),
     ),
   );
 }
@@ -128,7 +134,7 @@ function DonutChart({ values, colors }) {
       start = end;
     });
     ctx.beginPath();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.fillStyle = "#303130";
     ctx.arc(cx, cy, radius - 22, 0, Math.PI * 2);
     ctx.fill();
   }, [values, colors]);
@@ -161,7 +167,7 @@ function BarChart({ bars }) {
       ctx.closePath();
       ctx.fillStyle = bar.color;
       ctx.fill();
-      ctx.fillStyle = "#667085";
+      ctx.fillStyle = "#9da39d";
       ctx.fillText(bar.label, x + barWidth / 2, baseline + 18);
     });
   }, [bars]);
@@ -179,13 +185,22 @@ function App() {
   const [billingPlans, setBillingPlans] = useState([]);
   const [billingSubscriptions, setBillingSubscriptions] = useState([]);
   const [billingInvoices, setBillingInvoices] = useState([]);
+  const [billingProviderStatus, setBillingProviderStatus] = useState(null);
   const [search, setSearch] = useState("");
   const [xrayOutput, setXrayOutput] = useState("Нажми любую Xray-команду, чтобы увидеть результат.");
+  const [xrayState, setXrayState] = useState(null);
+  const [xrayBusy, setXrayBusy] = useState(false);
   const [createOutput, setCreateOutput] = useState("Здесь появится созданный пользователь.");
   const [provisionOutput, setProvisionOutput] = useState("Здесь появится config, subscription token и результат второго устройства.");
   const [connection, setConnection] = useState(null);
   const [connectionOutput, setConnectionOutput] = useState("Выбери пользователя или вставь User ID, чтобы получить полный набор подключения.");
   const [userToken, setUserToken] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [paymentResult, setPaymentResult] = useState(null);
+  const [diagnostics, setDiagnostics] = useState([]);
+  const [diagnosticsRunning, setDiagnosticsRunning] = useState(false);
   const [forms, setForms] = useState({
     email: "",
     password: "",
@@ -215,6 +230,7 @@ function App() {
     invoiceCurrency: "RUB",
     invoiceProvider: "manual",
     invoiceProviderID: "",
+    paymentID: "",
   });
 
   const api = useApi(adminToken, showToast);
@@ -240,14 +256,16 @@ function App() {
       setEntitlements([]);
       return;
     }
-    const [stats, list, history] = await Promise.all([
+    const [stats, list, history] = await Promise.allSettled([
       api("/admin/vpn/dashboard"),
       api("/admin/vpn/entitlements"),
       api("/admin/vpn/usage?days=7"),
     ]);
-    setDashboard(stats || {});
-    setEntitlements(Array.isArray(list) ? list : []);
-    setUsageHistory(Array.isArray(history) ? history : []);
+    if (stats.status === "fulfilled") setDashboard(stats.value || {});
+    if (list.status === "fulfilled") setEntitlements(Array.isArray(list.value) ? list.value : []);
+    if (history.status === "fulfilled") setUsageHistory(Array.isArray(history.value) ? history.value : []);
+    const failures = [stats, list, history].filter((result) => result.status === "rejected");
+    if (failures.length) showToast(failures.map((result) => result.reason?.message || "Ошибка загрузки").join(" · "));
   }
 
   async function refreshAudit() {
@@ -267,15 +285,17 @@ function App() {
       return;
     }
 
-    const [plans, subscriptions, invoices] = await Promise.all([
+    const [plans, subscriptions, invoices, providerStatus] = await Promise.allSettled([
       api("/admin/billing/plans"),
       api("/admin/billing/subscriptions"),
       api("/admin/billing/invoices?limit=50"),
+      api("/admin/billing/provider/status"),
     ]);
 
-    setBillingPlans(Array.isArray(plans) ? plans : []);
-    setBillingSubscriptions(Array.isArray(subscriptions) ? subscriptions : []);
-    setBillingInvoices(Array.isArray(invoices) ? invoices : []);
+    if (plans.status === "fulfilled") setBillingPlans(Array.isArray(plans.value) ? plans.value : []);
+    if (subscriptions.status === "fulfilled") setBillingSubscriptions(Array.isArray(subscriptions.value) ? subscriptions.value : []);
+    if (invoices.status === "fulfilled") setBillingInvoices(Array.isArray(invoices.value) ? invoices.value : []);
+    if (providerStatus.status === "fulfilled") setBillingProviderStatus(providerStatus.value || null);
   }
 
   useEffect(() => {
@@ -284,18 +304,87 @@ function App() {
     refreshBilling().catch((error) => showToast(error.message));
   }, [adminToken]);
 
+  useEffect(() => {
+    if (!adminToken || activePage !== "xray") return;
+    api("/xray/health")
+      .then((result) => setXrayState(result || null))
+      .catch((error) => setXrayOutput(error.message));
+  }, [adminToken, activePage]);
+
   async function login(event) {
     event.preventDefault();
-    const data = await api("/auth/login", {
-      method: "POST",
-      headers: {
-        "X-Device-Fingerprint": `admin-ui-${crypto.randomUUID()}`,
-        "X-Device-Name": "Nebula Admin UI",
-      },
-      body: JSON.stringify({ email: forms.email, password: forms.password }),
-    });
-    setToken(data.access_token);
-    showToast("Вход выполнен, токен отображён в панели");
+    setLoginBusy(true);
+    setLoginError("");
+    try {
+      const data = await api("/auth/login", {
+        method: "POST",
+        headers: {
+          "X-Device-Fingerprint": `admin-ui-${crypto.randomUUID()}`,
+          "X-Device-Name": "Nebula Admin UI",
+        },
+        body: JSON.stringify({ email: forms.email, password: forms.password }),
+      });
+      await apiWithToken("/admin/vpn/dashboard", data.access_token);
+      setToken(data.access_token);
+      showToast("Администратор авторизован");
+    } catch (error) {
+      setLoginError(error.message || "Не удалось выполнить вход");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function verifyPayment(event) {
+    event?.preventDefault();
+    try {
+      let paymentID = forms.paymentID.trim();
+      if (!paymentID) {
+        const invoices = await api("/admin/billing/invoices?limit=50");
+        const latest = (Array.isArray(invoices) ? invoices : []).find((item) => item.provider === "yookassa" && item.provider_invoice_id);
+        if (!latest) throw new Error("Платежи YooKassa пока не найдены");
+        paymentID = latest.provider_invoice_id;
+        updateForm("paymentID", paymentID);
+      }
+      const result = await api(`/admin/billing/payments/${encodeURIComponent(paymentID)}/verify`);
+      setPaymentResult(result);
+      showToast(result.paid ? "Платёж подтверждён YooKassa" : `Статус платежа: ${result.status}`);
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  async function runDiagnostics() {
+    const checks = [
+      ["Admin API и PostgreSQL", "/admin/vpn/dashboard"],
+      ["VPN entitlements", "/admin/vpn/entitlements"],
+      ["История трафика", "/admin/vpn/usage?days=7"],
+      ["Billing plans", "/admin/billing/plans"],
+      ["Billing subscriptions", "/admin/billing/subscriptions"],
+      ["Billing invoices", "/admin/billing/invoices?limit=1"],
+      ["YooKassa configuration", "/admin/billing/provider/status", (result) => result?.configured || "YooKassa credentials are not configured"],
+      ["Xray process", "/xray/status", (result) => result?.running || "Xray process is stopped"],
+      ["Xray health", "/xray/health", (result) => result?.process || "Xray health reports stopped process"],
+      ["Xray version", "/xray/version", (result) => Boolean(result?.version) || "Xray version is unavailable"],
+      ["Xray config", "/xray/validate"],
+    ];
+    setDiagnosticsRunning(true);
+    setDiagnostics(checks.map(([name]) => ({ name, status: "pending", duration: 0 })));
+    for (let index = 0; index < checks.length; index += 1) {
+      const [name, path, validate] = checks[index];
+      setDiagnostics((current) => current.map((item, i) => i === index ? { ...item, status: "running" } : item));
+      const started = performance.now();
+      try {
+        const result = await api(path);
+        const validation = validate ? validate(result) : true;
+        if (validation !== true) throw new Error(String(validation));
+        const duration = Math.round(performance.now() - started);
+        setDiagnostics((current) => current.map((item, i) => i === index ? { name, status: "passed", duration } : item));
+      } catch (error) {
+        const duration = Math.round(performance.now() - started);
+        setDiagnostics((current) => current.map((item, i) => i === index ? { name, status: "failed", duration, error: error.message } : item));
+      }
+    }
+    setDiagnosticsRunning(false);
   }
 
   async function createUser(event) {
@@ -387,8 +476,42 @@ function App() {
     try {
       const result = await api(path, { method });
       setXrayOutput(JSON.stringify(result || { ok: true }, null, 2));
+      if (path === "/xray/status" || path === "/xray/health") setXrayState(result || null);
     } catch (error) {
       setXrayOutput(error.message);
+    }
+  }
+
+  async function autoStartXray() {
+    setXrayBusy(true);
+    const report = [];
+    const step = async (label, method, path) => {
+      const started = performance.now();
+      try {
+        const result = await api(path, { method });
+        report.push({ label, ok: true, duration: Math.round(performance.now() - started), result: result || { ok: true } });
+        setXrayOutput(JSON.stringify(report, null, 2));
+        return result;
+      } catch (error) {
+        report.push({ label, ok: false, duration: Math.round(performance.now() - started), error: error.message });
+        setXrayOutput(JSON.stringify(report, null, 2));
+        throw error;
+      }
+    };
+    try {
+      await step("Синхронизация пользователей и config", "POST", "/xray/deploy");
+      await step("Проверка config", "GET", "/xray/validate");
+      const status = await step("Проверка процесса", "GET", "/xray/status");
+      if (!status?.running) await step("Запуск Xray", "POST", "/xray/start");
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      const health = await step("Итоговая проверка", "GET", "/xray/health");
+      setXrayState(health);
+      if (!health?.process) throw new Error("Xray завершился сразу после запуска. Проверь вывод и error log.");
+      showToast("Xray запущен и прошёл проверку");
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setXrayBusy(false);
     }
   }
 
@@ -483,6 +606,7 @@ function App() {
     fieldTest: "Field Test",
     users: "Users",
     audit: "Audit",
+    diagnostics: "System Check",
   }[activePage] || "VPN Operations";
 
   let pageContent = h(Overview, { dashboard, usageHistory, onRefresh: () => refresh().catch((error) => showToast(error.message)) });
@@ -519,11 +643,14 @@ function App() {
       onRefresh: () => refreshBilling().catch((error) => showToast(error.message)),
       createSubscription: createBillingSubscription,
       createInvoice: createBillingInvoice,
+      verifyPayment,
+      paymentResult,
+      providerStatus: billingProviderStatus,
     });
   }
 
   if (activePage === "xray") {
-    pageContent = h(XrayPanel, { xrayOutput, xray });
+    pageContent = h(XrayPanel, { xrayOutput, xray, xrayState, busy: xrayBusy, onAutoStart: autoStartXray });
   }
 
   if (activePage === "access") {
@@ -579,44 +706,62 @@ function App() {
     pageContent = h(AuditPanel, { logs: auditLogs, onRefresh: () => refreshAudit().catch((error) => showToast(error.message)) });
   }
 
+  if (activePage === "diagnostics") {
+    pageContent = h(DiagnosticsPanel, { diagnostics, running: diagnosticsRunning, onRun: runDiagnostics });
+  }
+
+  if (!adminToken) {
+    return h(LoginScreen, { forms, updateForm, login, busy: loginBusy, error: loginError, toastText });
+  }
+
   return h("div", { className: "app-shell" },
-    h(Sidebar, { activePage, setActivePage }),
+    h(Sidebar, { activePage, setActivePage, open: sidebarOpen, onClose: () => setSidebarOpen(false) }),
     h("div", { className: "page" },
       h("header", { className: "topbar" },
-        h("div", null, h("p", { className: "eyebrow" }, "Production control"), h("h1", null, pageTitle)),
+        h("button", { className: "mobile-menu", type: "button", title: "Открыть меню", onClick: () => setSidebarOpen(true) }, h(Menu, { size: 20 })),
+        h("div", { className: "topbar-title" }, h("p", { className: "eyebrow" }, "Production control"), h("h1", null, pageTitle)),
+        h("div", { className: "global-search" }, h(Search, { size: 17 }), h("input", { placeholder: "Поиск в разделе", value: search, onChange: (event) => setSearch(event.target.value) })),
         h("div", { className: "session" },
-          h("span", null, adminToken ? "Админ-токен активен" : "Нет сессии"),
-          h("button", { className: "ghost", type: "button", onClick: () => setToken("") }, "Выйти"),
+          h("span", { className: "online-dot" }), h("span", null, "Admin online"),
+          h("button", { className: "icon-button", title: "Выйти", type: "button", onClick: () => setToken("") }, h(LogOut, { size: 17 })),
         ),
       ),
-      h("main", { className: "layout" }, pageContent),
+      h(AnimatePresence, { mode: "wait" }, h(motion.main, {
+        className: "layout", key: activePage,
+        initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -6 },
+        transition: { duration: 0.22, ease: "easeOut" },
+      }, pageContent)),
     ),
     h("div", { className: `toast${toastText ? " show" : ""}`, role: "status" }, toastText),
   );
 }
 
-function Sidebar({ activePage, setActivePage }) {
+function Sidebar({ activePage, setActivePage, open, onClose }) {
   const links = [
-    ["overview", "Сводка"],
-    ["billing", "Billing"],
-    ["users", "Пользователи"],
-    ["create", "Создать"],
-    ["access", "Доступ"],
-    ["connection", "Подключение"],
-    ["fieldTest", "Полевой тест"],
-    ["xray", "Xray"],
-    ["audit", "Audit"],
-    ["auth", "Session"],
+    ["overview", "Сводка", Gauge],
+    ["billing", "Оплата", BadgeDollarSign],
+    ["users", "Пользователи", Users],
+    ["create", "Создать", Plus],
+    ["access", "Доступ", ShieldCheck],
+    ["connection", "Конфиги", FileKey],
+    ["fieldTest", "Полевой тест", Network],
+    ["xray", "Xray", Server],
+    ["diagnostics", "Автопроверка", Activity],
+    ["audit", "Аудит", ClipboardCopy],
   ];
-  return h("aside", { className: "sidebar" },
+  return h(React.Fragment, null,
+    open ? h("button", { className: "sidebar-backdrop", type: "button", onClick: onClose, "aria-label": "Закрыть меню" }) : null,
+    h("aside", { className: `sidebar${open ? " open" : ""}` },
     h("div", { className: "brand" }, h("span", { className: "brand-mark" }, "N"), h("div", null, h("strong", null, "Nebula"), h("span", null, "VPN Admin"))),
-    h("nav", { className: "nav" }, links.map(([page, label]) => h("button", {
+    h("button", { className: "sidebar-close", type: "button", onClick: onClose, title: "Закрыть меню" }, h(X, { size: 18 })),
+    h("nav", { className: "nav" }, links.map(([page, label, Icon]) => h("button", {
       key: page,
       type: "button",
       className: activePage === page ? "active" : "",
-      onClick: () => setActivePage(page),
-    }, label))),
-  );
+      onClick: () => { setActivePage(page); onClose(); },
+    }, h(Icon, { size: 17 }), h("span", null, label), h(ChevronRight, { className: "nav-arrow", size: 15 })))),
+    h("div", { className: "sidebar-status" }, h("span", { className: "online-dot" }), h("div", null, h("strong", null, "Core services"), h("span", null, "Monitoring enabled"))),
+  ));
 }
 
 function Panel({ id, eyebrow, title, note, compact, children }) {
@@ -625,6 +770,28 @@ function Panel({ id, eyebrow, title, note, compact, children }) {
       h("div", null, h("p", { className: "eyebrow" }, eyebrow), h("h2", null, title), note ? h("p", { className: "section-note" }, note) : null),
     ),
     children,
+  );
+}
+
+function LoginScreen({ forms, updateForm, login, busy, error, toastText }) {
+  return h("main", { className: "login-screen" },
+    h(motion.section, {
+      className: "login-card",
+      initial: { opacity: 0, y: 18, scale: 0.985 },
+      animate: { opacity: 1, y: 0, scale: 1 },
+      transition: { duration: 0.35, ease: "easeOut" },
+    },
+    h("div", { className: "login-brand" }, h("span", { className: "brand-mark" }, "N"), h("div", null, h("strong", null, "Nebula Control"), h("span", null, "Secure administration"))),
+    h("div", { className: "login-copy" }, h("p", { className: "eyebrow" }, "Protected workspace"), h("h1", null, "Вход администратора"), h("p", null, "Управление пользователями, Xray, оплатами и состоянием инфраструктуры.")),
+    h("form", { className: "login-form", onSubmit: login },
+      h(Input, { label: "Email", type: "email", value: forms.email, onChange: (v) => updateForm("email", v), autocomplete: "username" }),
+      h(Input, { label: "Пароль", type: "password", value: forms.password, onChange: (v) => updateForm("password", v), autocomplete: "current-password" }),
+      h("button", { type: "submit", disabled: busy, className: "login-button" }, busy ? h(RefreshCw, { className: "spin", size: 18 }) : h(KeyRound, { size: 18 }), busy ? "Проверяем доступ" : "Войти в панель"),
+    ),
+    error ? h("div", { className: "login-error", role: "alert" }, h(X, { size: 16 }), h("span", null, error)) : null,
+    h("div", { className: "login-security" }, h(ShieldCheck, { size: 18 }), h("span", null, "Вход разрешён только пользователю с ролью admin")),
+    ),
+    h("div", { className: `toast${toastText ? " show" : ""}`, role: "status" }, toastText),
   );
 }
 
@@ -668,7 +835,7 @@ function Overview({ dashboard, usageHistory, onRefresh }) {
   );
 }
 
-function XrayPanel({ xrayOutput, xray }) {
+function XrayPanel({ xrayOutput, xray, xrayState, busy, onAutoStart }) {
   const buttons = [
     ["Status", "GET", "/xray/status", ""],
     ["Health", "GET", "/xray/health", ""],
@@ -682,7 +849,14 @@ function XrayPanel({ xrayOutput, xray }) {
   ];
   return h("section", { className: "panel", id: "xray" },
     h("div", { className: "section-head" },
-      h("div", null, h("p", { className: "eyebrow" }, "Xray"), h("h2", null, "Deploy, reload и диагностика"), h("p", { className: "section-note" }, "Проверка состояния узла, валидация конфига и применение свежего roster.")),
+      h("div", null, h("p", { className: "eyebrow" }, "Xray"), h("h2", null, "Управление узлом"), h("p", { className: "section-note" }, "Автозапуск синхронизирует пользователей, проверяет конфиг, запускает процесс и подтверждает результат.")),
+      h("button", { type: "button", className: "xray-auto icon-text", disabled: busy, onClick: onAutoStart }, busy ? h(RefreshCw, { className: "spin", size: 17 }) : h(Play, { size: 17 }), busy ? "Запускаю и проверяю" : "Запустить автоматически"),
+    ),
+    h("div", { className: `xray-state ${xrayState?.process || xrayState?.running ? "running" : "stopped"}` },
+      h("span", { className: "state-light" }),
+      h("div", null, h("strong", null, xrayState?.process || xrayState?.running ? "Xray работает" : "Xray остановлен"), h("span", null, xrayState?.pid ? `PID ${xrayState.pid}${xrayState.version ? ` · ${xrayState.version.split("\n")[0]}` : ""}` : "Нажмите автозапуск, чтобы выполнить все шаги")),
+    ),
+    h("details", { className: "advanced-actions" }, h("summary", null, "Ручное управление"),
       h("div", { className: "actions" }, buttons.map(([label, method, path, className]) => h("button", { key: label, type: "button", className, onClick: () => xray(method, path) }, label))),
     ),
     h("pre", { className: "output" }, xrayOutput),
@@ -712,6 +886,9 @@ function BillingPanel({
   onRefresh,
   createSubscription,
   createInvoice,
+  verifyPayment,
+  paymentResult,
+  providerStatus,
 }) {
   return h("section", { className: "page-stack", id: "billing" },
     h("section", { className: "panel" },
@@ -729,6 +906,23 @@ function BillingPanel({
         h("p", null, plan.description || plan.name),
         h("div", { className: "muted" }, `${plan.max_devices} устройств · ${plan.interval}`),
       ))),
+    ),
+    h("section", { className: "panel" },
+      h("div", { className: "section-head compact" },
+        h("div", null, h("p", { className: "eyebrow" }, "YooKassa verification"), h("h2", null, "Проверка оплаты"), h("p", { className: "section-note" }, "Статус запрашивается напрямую у платёжного провайдера.")),
+      ),
+      h("div", { className: `provider-state ${providerStatus?.configured ? "ready" : "missing"}` },
+        h(providerStatus?.configured ? ShieldCheck : X, { size: 20 }),
+        h("div", null, h("strong", null, providerStatus?.configured ? "YooKassa подключена" : "YooKassa не настроена"), h("span", null, providerStatus?.configured ? "Ключи найдены, можно проверять платежи" : "Заполните YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY, затем перезапустите API")),
+      ),
+      h("form", { className: "payment-check", onSubmit: verifyPayment },
+        h(Input, { label: "Payment ID (необязательно)", value: forms.paymentID, onChange: (v) => updateForm("paymentID", v), required: false }),
+        h("button", { type: "submit", className: "icon-text", disabled: !providerStatus?.configured }, h(CreditCard, { size: 17 }), forms.paymentID ? "Проверить платёж" : "Проверить последний платёж"),
+      ),
+      paymentResult ? h("div", { className: `payment-result ${paymentResult.paid ? "passed" : "pending"}` },
+        h(paymentResult.paid ? ShieldCheck : Activity, { size: 22 }),
+        h("div", null, h("strong", null, paymentResult.paid ? "Оплата подтверждена" : `Статус: ${paymentResult.status}`), h("span", null, `${paymentResult.amount} ${paymentResult.currency} · ${paymentResult.id}`)),
+      ) : null,
     ),
     h("section", { className: "panel" },
       h("div", { className: "section-head compact" },
@@ -774,6 +968,32 @@ function BillingPanel({
     ),
     h(BillingSubscriptionsTable, { subscriptions }),
     h(BillingInvoicesTable, { invoices }),
+  );
+}
+
+function DiagnosticsPanel({ diagnostics, running, onRun }) {
+  const passed = diagnostics.filter((item) => item.status === "passed").length;
+  const failed = diagnostics.filter((item) => item.status === "failed").length;
+  const complete = diagnostics.length > 0 && !running;
+  return h("section", { className: "panel diagnostics-panel" },
+    h("div", { className: "section-head" },
+      h("div", null, h("p", { className: "eyebrow" }, "One-click health check"), h("h2", null, "Автоматическая проверка системы"), h("p", { className: "section-note" }, "API, база, права администратора, VPN-доступы, статистика, billing и Xray проверяются одним безопасным сценарием.")),
+      h("button", { type: "button", className: "icon-text", disabled: running, onClick: () => onRun().catch(() => {}) }, running ? h(RefreshCw, { className: "spin", size: 17 }) : h(Zap, { size: 17 }), running ? "Проверяем" : "Запустить всё"),
+    ),
+    h("div", { className: "diagnostic-summary" },
+      h("div", null, h(CircleGauge, { size: 22 }), h("span", null, "Проверено"), h("strong", null, `${passed + failed}/${diagnostics.length || 11}`)),
+      h("div", null, h(ShieldCheck, { size: 22 }), h("span", null, "Исправно"), h("strong", null, passed)),
+      h("div", null, h(Activity, { size: 22 }), h("span", null, "Ошибки"), h("strong", null, failed)),
+    ),
+    diagnostics.length ? h("div", { className: "check-list" }, diagnostics.map((item, index) => h(motion.div, {
+      className: `check-row ${item.status}`, key: item.name,
+      initial: { opacity: 0, x: -8 }, animate: { opacity: 1, x: 0 }, transition: { delay: index * 0.025 },
+    },
+    h("span", { className: "check-indicator" }, item.status === "running" ? h(RefreshCw, { className: "spin", size: 15 }) : item.status === "passed" ? h(ShieldCheck, { size: 15 }) : item.status === "failed" ? h(X, { size: 15 }) : null),
+    h("div", null, h("strong", null, item.name), item.error ? h("span", null, item.error) : null),
+    h("span", { className: "check-time" }, item.duration ? `${item.duration} ms` : item.status),
+    ))) : h("div", { className: "empty-check" }, h(Gauge, { size: 34 }), h("strong", null, "Готово к проверке"), h("span", null, "Нажмите одну кнопку, остальное панель сделает автоматически.")),
+    complete ? h("div", { className: `check-verdict ${failed ? "failed" : "passed"}` }, failed ? `${failed} систем требуют внимания` : "Все системы отвечают штатно") : null,
   );
 }
 

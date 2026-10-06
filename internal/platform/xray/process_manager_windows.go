@@ -10,6 +10,7 @@ type WindowsProcessManager struct {
 	configPath string
 	workingDir string
 
-	cmd *exec.Cmd
-	mu  sync.RWMutex
+	cmd  *exec.Cmd
+	done chan error
+	mu   sync.RWMutex
 }

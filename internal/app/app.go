@@ -49,6 +49,7 @@ type App struct {
 	VPNExpiryWorker   *vpn.ExpiryWorker
 	VPNUsage          *usage.Service
 	BillingReconciler *billing.ReconciliationWorker
+	AlertWorker       *admin.AlertWorker
 
 	XrayDeployer *xrayconfig.Deployer
 
@@ -291,6 +292,7 @@ func New() (*App, error) {
 
 	adminRepository := admin.NewRepository(
 		queries,
+		database.Pool,
 	)
 
 	adminService := admin.NewService(
@@ -303,6 +305,12 @@ func New() (*App, error) {
 	adminHandler := admin.NewHandler(
 		adminService,
 	)
+	alertWorker := admin.NewAlertWorker(adminRepository, admin.NewTelegramClient(
+		cfg.Alerts.TelegramBotToken,
+		cfg.Alerts.TelegramChatID,
+		cfg.Alerts.TelegramAPIURL,
+		cfg.Alerts.RequestTimeout,
+	), cfg.Alerts.Enabled, cfg.Alerts.Interval, log)
 
 	billingRepository := billing.NewRepository(
 		database.Pool,
@@ -426,6 +434,7 @@ func New() (*App, error) {
 		VPNExpiryWorker:   vpnExpiryWorker,
 		VPNUsage:          vpnUsage,
 		BillingReconciler: billingReconciler,
+		AlertWorker:       alertWorker,
 
 		XrayDeployer: xrayDeployer,
 
@@ -465,6 +474,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	if a.BillingReconciler != nil {
 		go a.BillingReconciler.Run(ctx)
+	}
+	if a.AlertWorker != nil {
+		go a.AlertWorker.Run(ctx)
 	}
 
 	go func() {

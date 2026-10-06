@@ -9,6 +9,7 @@ dist/
 *.test
 *.out
 coverage.out
+.gocache/
 
 # Frontend dependencies and local package-manager cache
 node_modules/

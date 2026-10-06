@@ -23,6 +23,8 @@ type ProcessManager interface {
 	Status() Status
 
 	Version(ctx context.Context) (string, error)
+
+	Validate(ctx context.Context) error
 }
 
 func NewProcessManager(
@@ -39,7 +41,7 @@ func NewProcessManager(
 }
 
 func (p *WindowsProcessManager) Start(
-	ctx context.Context,
+	_ context.Context,
 ) error {
 
 	p.mu.Lock()
@@ -49,8 +51,9 @@ func (p *WindowsProcessManager) Start(
 		return errors.New("xray already running")
 	}
 
-	cmd := exec.CommandContext(
-		ctx,
+	// Xray must outlive the HTTP request that started it. Binding the child to
+	// request.Context() kills it as soon as the handler returns.
+	cmd := exec.Command(
 		p.binaryPath,
 		"run",
 		"-config",
@@ -75,20 +78,23 @@ func (p *WindowsProcessManager) Start(
 		return err
 	}
 
+	done := make(chan error, 1)
 	p.cmd = cmd
+	p.done = done
 
 	go func() {
 
 		err := cmd.Wait()
 
 		p.mu.Lock()
-		defer p.mu.Unlock()
-
-		p.cmd = nil
-
-		if err != nil {
-			// TODO: добавить logger
+		if p.cmd == cmd {
+			p.cmd = nil
+			p.done = nil
 		}
+		p.mu.Unlock()
+
+		done <- err
+		close(done)
 
 	}()
 
@@ -107,28 +113,24 @@ func (p *WindowsProcessManager) Stop(
 	}
 
 	cmd := p.cmd
-	p.cmd = nil
+	done := p.done
 
 	p.mu.Unlock()
 
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
-
-		return cmd.Process.Kill()
+		if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			return killErr
+		}
 	}
-
-	done := make(chan error, 1)
-
-	go func() {
-		done <- cmd.Wait()
-	}()
 
 	select {
 
 	case <-ctx.Done():
-		return cmd.Process.Kill()
+		_ = cmd.Process.Kill()
+		return ctx.Err()
 
-	case err := <-done:
-		return err
+	case <-done:
+		return nil
 	}
 }
 
@@ -199,4 +201,16 @@ func (p *WindowsProcessManager) Version(
 	return strings.TrimSpace(
 		string(output),
 	), nil
+}
+
+func (p *WindowsProcessManager) Validate(ctx context.Context) error {
+	cmd := exec.CommandContext(ctx, p.binaryPath, "run", "-test", "-config", p.configPath)
+	if p.workingDir != "" {
+		cmd.Dir = p.workingDir
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("xray config validation failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
