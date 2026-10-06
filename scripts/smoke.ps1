@@ -9,9 +9,10 @@ function Assert-Status {
     param([string]$Name, [string]$Uri, [hashtable]$Headers = @{})
 
     try {
-        $response = Invoke-WebRequest -Uri $Uri -Headers $Headers -TimeoutSec 10
+        $response = Invoke-WebRequest -UseBasicParsing -Uri $Uri -Headers $Headers -TimeoutSec 10
     } catch {
-        throw "$Name failed: $($_.Exception.Message)"
+		$message = if ($_.Exception -and $_.Exception.Message) { $_.Exception.Message } else { ($_ | Out-String).Trim() }
+		throw "$Name failed: $message"
     }
 
     if ($response.StatusCode -ne 200) {
