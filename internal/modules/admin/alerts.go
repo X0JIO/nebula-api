@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -51,7 +52,11 @@ func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration, min
 	if len(miniAppURL) > 0 {
 		appURL = strings.TrimSpace(miniAppURL[0])
 	}
-	return &TelegramClient{token: strings.TrimSpace(token), chatID: strings.TrimSpace(chatID), baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout}}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "tcp4", address)
+	}}
+	return &TelegramClient{token: strings.TrimSpace(token), chatID: strings.TrimSpace(chatID), baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout, Transport: transport}}
 }
 func (c *TelegramClient) Configured() bool { return c != nil && c.token != "" && c.chatID != "" }
 func (c *TelegramClient) Send(ctx context.Context, text string) error {
