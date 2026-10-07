@@ -304,11 +304,17 @@ func New() (*App, error) {
 		vpnUsage,
 	)
 
-	telegramAccess := admin.NewTelegramAccess(cfg.Alerts.TelegramBotToken, cfg.Alerts.AdminIDs, cfg.Alerts.InitDataMaxAge)
+	telegramUserIDs := strings.Trim(strings.Join([]string{
+		cfg.Alerts.TelegramUserIDs,
+		cfg.Alerts.AdminIDs,
+		cfg.Alerts.TelegramChatID,
+		cfg.Alerts.TelegramChatIDs,
+	}, ","), ",")
+	telegramAccess := admin.NewTelegramAccess(cfg.Alerts.TelegramBotToken, telegramUserIDs, cfg.Alerts.InitDataMaxAge)
 	adminHandler := admin.NewHandler(adminService, telegramAccess)
 	alertWorker := admin.NewAlertWorker(adminRepository, admin.NewTelegramClient(
 		cfg.Alerts.TelegramBotToken,
-		strings.Trim(strings.Join([]string{cfg.Alerts.TelegramChatID, cfg.Alerts.TelegramChatIDs}, ","), ","),
+		telegramUserIDs,
 		cfg.Alerts.TelegramAPIURL,
 		cfg.Alerts.RequestTimeout,
 		cfg.Alerts.MiniAppURL,

@@ -17,7 +17,7 @@
 - `/incidents` — активные инциденты;
 - `/scan` — немедленная проверка инфраструктуры.
 
-Команды принимаются только от пользователей из `TELEGRAM_ADMIN_IDS`. При старте API бот автоматически настраивает menu button, если задан корректный `TELEGRAM_MINI_APP_URL`.
+Команды принимаются только от пользователей из `TELEGRAM_USER_IDS`. Все добавленные пользователи имеют полный доступ к командам и Mini App и получают уведомления. При старте API бот автоматически настраивает menu button, если задан корректный `TELEGRAM_MINI_APP_URL`.
 
 ## Безопасность
 
@@ -30,15 +30,14 @@ Mini App требует публичный HTTPS URL. Локальный `http:/
 ```env
 ALERTS_ENABLED=true
 TELEGRAM_BOT_TOKEN=token-from-botfather
-TELEGRAM_CHAT_ID=810974295
-TELEGRAM_CHAT_IDS=810974295,SECOND_CHAT_ID
-TELEGRAM_ADMIN_IDS=810974295
+TELEGRAM_USER_IDS=810974295,SECOND_USER_ID
 TELEGRAM_MINI_APP_URL=https://vpn.example.com/telegram/
 TELEGRAM_INIT_DATA_MAX_AGE=10m
 ```
 
-Несколько администраторов указываются через запятую в `TELEGRAM_ADMIN_IDS`.
-Несколько получателей alerts указываются через запятую в `TELEGRAM_CHAT_IDS`. Старый `TELEGRAM_CHAT_ID` продолжает работать и объединяется с новым списком без дублей. Новый пользователь может отправить `/id`, передать показанный ID владельцу, после чего владелец добавляет его в `TELEGRAM_ADMIN_IDS` и при необходимости в `TELEGRAM_CHAT_IDS`.
+Несколько пользователей указываются через запятую в `TELEGRAM_USER_IDS`. Разделения ролей нет: каждый пользователь может управлять системой через команды и Mini App и получает серверные уведомления. Новый пользователь отправляет `/id`, передаёт показанный ID владельцу, после чего владелец добавляет его в `TELEGRAM_USER_IDS` и перезапускает API.
+
+Старые `TELEGRAM_ADMIN_IDS`, `TELEGRAM_CHAT_IDS` и `TELEGRAM_CHAT_ID` временно поддерживаются для бесшовного обновления, но в новой конфигурации использовать их не нужно.
 
 В `@BotFather` откройте `/mybots`, выберите бота, затем **Bot Settings → Menu Button → Configure menu button** и укажите тот же HTTPS URL. После сборки frontend и перезапуска API панель будет доступна из меню бота и из новых incident-уведомлений.
 
