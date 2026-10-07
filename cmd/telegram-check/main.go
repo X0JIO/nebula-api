@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 type updatesResponse struct {
@@ -23,6 +25,7 @@ type updatesResponse struct {
 }
 
 func main() {
+	_ = godotenv.Load()
 	token := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
 	if token == "" {
 		fatal("TELEGRAM_BOT_TOKEN is required")

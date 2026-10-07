@@ -17,6 +17,8 @@ import (
 	"go.uber.org/zap"
 )
 
+var ErrTelegramUnauthorized = errors.New("telegram token is invalid or revoked")
+
 type TelegramClient struct {
 	token, chatID, baseURL, miniAppURL string
 	client                             *http.Client
@@ -96,6 +98,9 @@ func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramU
 	}
 	defer resp.Body.Close()
 	var result telegramResponse[[]telegramUpdate]
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrTelegramUnauthorized
+	}
 	if json.NewDecoder(resp.Body).Decode(&result) != nil || !result.OK {
 		return nil, fmt.Errorf("telegram getUpdates returned HTTP %d", resp.StatusCode)
 	}
@@ -297,6 +302,10 @@ func (w *AlertWorker) pollCommands(ctx context.Context) {
 		}
 		updates, err := w.telegram.updates(ctx, offset)
 		if err != nil {
+			if errors.Is(err, ErrTelegramUnauthorized) {
+				w.logger.Error("Telegram bot stopped: token is invalid or revoked")
+				return
+			}
 			w.logger.Warn("Telegram command polling failed", zap.Error(err))
 			select {
 			case <-ctx.Done():
