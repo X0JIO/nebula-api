@@ -31,12 +31,14 @@ Mini App требует публичный HTTPS URL. Локальный `http:/
 ALERTS_ENABLED=true
 TELEGRAM_BOT_TOKEN=token-from-botfather
 TELEGRAM_CHAT_ID=810974295
+TELEGRAM_CHAT_IDS=810974295,SECOND_CHAT_ID
 TELEGRAM_ADMIN_IDS=810974295
 TELEGRAM_MINI_APP_URL=https://vpn.example.com/telegram/
 TELEGRAM_INIT_DATA_MAX_AGE=10m
 ```
 
 Несколько администраторов указываются через запятую в `TELEGRAM_ADMIN_IDS`.
+Несколько получателей alerts указываются через запятую в `TELEGRAM_CHAT_IDS`. Старый `TELEGRAM_CHAT_ID` продолжает работать и объединяется с новым списком без дублей. Новый пользователь может отправить `/id`, передать показанный ID владельцу, после чего владелец добавляет его в `TELEGRAM_ADMIN_IDS` и при необходимости в `TELEGRAM_CHAT_IDS`.
 
 В `@BotFather` откройте `/mybots`, выберите бота, затем **Bot Settings → Menu Button → Configure menu button** и укажите тот же HTTPS URL. После сборки frontend и перезапуска API панель будет доступна из меню бота и из новых incident-уведомлений.
 

@@ -308,7 +308,7 @@ func New() (*App, error) {
 	adminHandler := admin.NewHandler(adminService, telegramAccess)
 	alertWorker := admin.NewAlertWorker(adminRepository, admin.NewTelegramClient(
 		cfg.Alerts.TelegramBotToken,
-		cfg.Alerts.TelegramChatID,
+		strings.Trim(strings.Join([]string{cfg.Alerts.TelegramChatID, cfg.Alerts.TelegramChatIDs}, ","), ","),
 		cfg.Alerts.TelegramAPIURL,
 		cfg.Alerts.RequestTimeout,
 		cfg.Alerts.MiniAppURL,

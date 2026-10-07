@@ -21,8 +21,9 @@ import (
 var ErrTelegramUnauthorized = errors.New("telegram token is invalid or revoked")
 
 type TelegramClient struct {
-	token, chatID, baseURL, miniAppURL string
-	client                             *http.Client
+	token, baseURL, miniAppURL string
+	chatIDs                    []string
+	client                     *http.Client
 }
 
 type telegramUpdate struct {
@@ -56,9 +57,22 @@ func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration, min
 	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp4", address)
 	}}
-	return &TelegramClient{token: strings.TrimSpace(token), chatID: strings.TrimSpace(chatID), baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout, Transport: transport}}
+	seen := map[string]struct{}{}
+	chatIDs := []string{}
+	for _, raw := range strings.Split(chatID, ",") {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		chatIDs = append(chatIDs, id)
+	}
+	return &TelegramClient{token: strings.TrimSpace(token), chatIDs: chatIDs, baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout, Transport: transport}}
 }
-func (c *TelegramClient) Configured() bool { return c != nil && c.token != "" && c.chatID != "" }
+func (c *TelegramClient) Configured() bool { return c != nil && c.token != "" && len(c.chatIDs) > 0 }
 func (c *TelegramClient) Send(ctx context.Context, text string) error {
 	return c.SendAlert(ctx, notificationPayload{Message: text})
 }
@@ -66,7 +80,13 @@ func (c *TelegramClient) SendAlert(ctx context.Context, alert notificationPayloa
 	if !c.Configured() {
 		return errors.New("telegram is not configured")
 	}
-	return c.sendTo(ctx, c.chatID, formatAlert(alert), true)
+	var failures []error
+	for _, chatID := range c.chatIDs {
+		if err := c.sendTo(ctx, chatID, formatAlert(alert), true); err != nil {
+			failures = append(failures, fmt.Errorf("chat %s: %w", chatID, err))
+		}
+	}
+	return errors.Join(failures...)
 }
 func (c *TelegramClient) sendTo(ctx context.Context, chatID string, text string, withAppButton bool) error {
 	bodyData := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true}
@@ -342,15 +362,30 @@ func (w *AlertWorker) pollCommands(ctx context.Context) {
 			if update.UpdateID >= offset {
 				offset = update.UpdateID + 1
 			}
-			if update.Message == nil || w.access == nil || !w.access.IsAdmin(update.Message.From.ID) {
+			if update.Message == nil || w.access == nil {
 				continue
 			}
-			w.handleCommand(ctx, fmt.Sprint(update.Message.Chat.ID), strings.Fields(update.Message.Text))
+			chatID := fmt.Sprint(update.Message.Chat.ID)
+			fields := strings.Fields(update.Message.Text)
+			command := ""
+			if len(fields) > 0 {
+				command = strings.Split(fields[0], "@")[0]
+			}
+			if !w.access.IsAdmin(update.Message.From.ID) {
+				if command == "/start" || command == "/id" {
+					text := fmt.Sprintf("Ваш Telegram ID: <code>%d</code>\n\nДоступ к управлению пока не выдан. Передайте этот ID администратору.", update.Message.From.ID)
+					if err := w.telegram.sendTo(ctx, chatID, text, false); err != nil {
+						w.logger.Warn("failed to answer unregistered Telegram user", zap.Error(err))
+					}
+				}
+				continue
+			}
+			w.handleCommand(ctx, chatID, update.Message.From.ID, fields)
 		}
 	}
 }
 
-func (w *AlertWorker) handleCommand(ctx context.Context, chatID string, fields []string) {
+func (w *AlertWorker) handleCommand(ctx context.Context, chatID string, userID int64, fields []string) {
 	if len(fields) == 0 {
 		return
 	}
@@ -359,7 +394,7 @@ func (w *AlertWorker) handleCommand(ctx context.Context, chatID string, fields [
 	button := true
 	switch command {
 	case "/start", "/help":
-		text = "<b>Nebula VPN Control</b>\n\n/status — состояние узлов\n/incidents — активные ошибки\n/scan — запустить проверку"
+		text = "<b>Nebula VPN Control</b>\n\n/status — состояние узлов\n/incidents — активные ошибки\n/scan — запустить проверку\n/id — показать ваш Telegram ID"
 		if !strings.HasPrefix(w.telegram.miniAppURL, "https://") {
 			text += "\n\n⚠️ Mini App URL пока не настроен."
 		}
@@ -374,6 +409,9 @@ func (w *AlertWorker) handleCommand(ctx context.Context, chatID string, fields [
 		} else {
 			text = fmt.Sprintf("✅ Проверка завершена. Изменений: %d", count)
 		}
+	case "/id":
+		text = fmt.Sprintf("Ваш Telegram ID: <code>%d</code>", userID)
+		button = false
 	default:
 		return
 	}

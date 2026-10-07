@@ -29,6 +29,7 @@ type AlertsConfig struct {
 	Interval         time.Duration `env:"ALERTS_INTERVAL" envDefault:"30s"`
 	TelegramBotToken string        `env:"TELEGRAM_BOT_TOKEN"`
 	TelegramChatID   string        `env:"TELEGRAM_CHAT_ID"`
+	TelegramChatIDs  string        `env:"TELEGRAM_CHAT_IDS"`
 	TelegramAPIURL   string        `env:"TELEGRAM_API_URL" envDefault:"https://api.telegram.org"`
 	RequestTimeout   time.Duration `env:"TELEGRAM_REQUEST_TIMEOUT" envDefault:"10s"`
 	MiniAppURL       string        `env:"TELEGRAM_MINI_APP_URL"`

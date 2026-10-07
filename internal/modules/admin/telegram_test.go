@@ -62,3 +62,20 @@ func TestFormatAlertEscapesUserControlledValues(t *testing.T) {
 		t.Fatalf("unsafe formatted alert: %s", text)
 	}
 }
+
+func TestTelegramClientSendsAlertToUniqueChats(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	client := NewTelegramClient("token", "42, 43,42", server.URL, time.Second)
+	if err := client.SendAlert(context.Background(), notificationPayload{Message: "test"}); err != nil {
+		t.Fatalf("SendAlert: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
