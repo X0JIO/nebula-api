@@ -74,20 +74,39 @@ func (c *TelegramClient) sendTo(ctx context.Context, chatID string, text string,
 		bodyData["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{"text": "Открыть панель", "web_app": map[string]string{"url": c.miniAppURL}}}}}
 	}
 	body, _ := json.Marshal(bodyData)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/sendMessage", bytes.NewReader(body))
-	if err != nil {
-		return err
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/sendMessage", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode/100 != 2 {
+				return fmt.Errorf("telegram returned HTTP %d", resp.StatusCode)
+			}
+			return nil
+		}
+		lastErr = telegramNetworkError("sendMessage", err)
+		if attempt == 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return errors.New("telegram request failed: network error")
+	return lastErr
+}
+
+func telegramNetworkError(method string, err error) error {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) && requestErr.Err != nil {
+		return fmt.Errorf("telegram %s failed: %v", method, requestErr.Err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("telegram returned HTTP %d", resp.StatusCode)
-	}
-	return nil
+	return fmt.Errorf("telegram %s failed: network error", method)
 }
 
 func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramUpdate, error) {
@@ -99,7 +118,7 @@ func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramU
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, errors.New("telegram polling failed: network error")
+		return nil, telegramNetworkError("getUpdates", err)
 	}
 	defer resp.Body.Close()
 	var result telegramResponse[[]telegramUpdate]
@@ -124,7 +143,7 @@ func (c *TelegramClient) configureMenu(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return errors.New("telegram menu configuration failed: network error")
+		return telegramNetworkError("setChatMenuButton", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
