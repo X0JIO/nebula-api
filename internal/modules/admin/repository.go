@@ -2,12 +2,55 @@ package admin
 
 import (
 	"context"
+	"fmt"
 
 	db "github.com/X0JIO/nebula-api/internal/platform/database/sqlc"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type TelegramBotUser struct {
+	UserID    int64
+	ChatID    int64
+	Username  string
+	FirstName string
+}
+
+func (r *Repository) SaveTelegramBotUser(ctx context.Context, user TelegramBotUser) error {
+	if r.pool == nil {
+		return fmt.Errorf("database pool is not configured")
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO telegram_bot_users (telegram_user_id, chat_id, username, first_name)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (telegram_user_id) DO UPDATE SET
+			chat_id = EXCLUDED.chat_id,
+			username = EXCLUDED.username,
+			first_name = EXCLUDED.first_name,
+			updated_at = now()`, user.UserID, user.ChatID, user.Username, user.FirstName)
+	return err
+}
+
+func (r *Repository) ListTelegramBotUsers(ctx context.Context) ([]TelegramBotUser, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("database pool is not configured")
+	}
+	rows, err := r.pool.Query(ctx, `SELECT telegram_user_id, chat_id, username, first_name FROM telegram_bot_users ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := []TelegramBotUser{}
+	for rows.Next() {
+		var user TelegramBotUser
+		if err := rows.Scan(&user.UserID, &user.ChatID, &user.Username, &user.FirstName); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
 
 type Repository struct {
 	queries *db.Queries

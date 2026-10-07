@@ -60,3 +60,14 @@ func TestTelegramAccessRejectsExpiredData(t *testing.T) {
 		t.Fatal("expired init data accepted")
 	}
 }
+
+func TestTelegramAccessAddsUserAtRuntime(t *testing.T) {
+	access := NewTelegramAccess("token", "", 10*time.Minute)
+	if access.IsAdmin(42) {
+		t.Fatal("unexpected access before enrollment")
+	}
+	access.AddUser(42)
+	if !access.IsAdmin(42) {
+		t.Fatal("enrolled user was not granted access")
+	}
+}

@@ -25,10 +25,11 @@ type Config struct {
 }
 
 type AlertsConfig struct {
-	Enabled          bool          `env:"ALERTS_ENABLED" envDefault:"false"`
-	Interval         time.Duration `env:"ALERTS_INTERVAL" envDefault:"30s"`
-	TelegramBotToken string        `env:"TELEGRAM_BOT_TOKEN"`
-	TelegramUserIDs  string        `env:"TELEGRAM_USER_IDS"`
+	Enabled            bool          `env:"ALERTS_ENABLED" envDefault:"false"`
+	Interval           time.Duration `env:"ALERTS_INTERVAL" envDefault:"30s"`
+	TelegramBotToken   string        `env:"TELEGRAM_BOT_TOKEN"`
+	TelegramUserIDs    string        `env:"TELEGRAM_USER_IDS"`
+	TelegramAutoEnroll bool          `env:"TELEGRAM_AUTO_ENROLL" envDefault:"false"`
 	// Deprecated: use TELEGRAM_USER_IDS. Kept for compatibility with existing deployments.
 	TelegramChatID  string        `env:"TELEGRAM_CHAT_ID"`
 	TelegramChatIDs string        `env:"TELEGRAM_CHAT_IDS"`

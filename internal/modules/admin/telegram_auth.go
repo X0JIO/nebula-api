@@ -11,12 +11,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type TelegramAccess struct {
 	botToken string
 	adminIDs map[int64]struct{}
+	mu       sync.RWMutex
 	maxAge   time.Duration
 	now      func() time.Time
 }
@@ -41,7 +43,7 @@ func NewTelegramAccess(token, adminIDs string, maxAge time.Duration) *TelegramAc
 }
 
 func (a *TelegramAccess) Validate(raw string) (telegramUser, error) {
-	if a == nil || a.botToken == "" || len(a.adminIDs) == 0 {
+	if a == nil || a.botToken == "" {
 		return telegramUser{}, errors.New("telegram admin access is not configured")
 	}
 	values, err := url.ParseQuery(raw)
@@ -85,7 +87,7 @@ func (a *TelegramAccess) Validate(raw string) (telegramUser, error) {
 	if json.Unmarshal([]byte(values.Get("user")), &user) != nil || user.ID == 0 {
 		return telegramUser{}, errors.New("Telegram user is missing")
 	}
-	if _, ok := a.adminIDs[user.ID]; !ok {
+	if !a.IsAdmin(user.ID) {
 		return telegramUser{}, errors.New("Telegram user is not allowed")
 	}
 	return user, nil
@@ -95,8 +97,19 @@ func (a *TelegramAccess) IsAdmin(id int64) bool {
 	if a == nil {
 		return false
 	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	_, ok := a.adminIDs[id]
 	return ok
+}
+
+func (a *TelegramAccess) AddUser(id int64) {
+	if a == nil || id == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.adminIDs[id] = struct{}{}
 }
 
 func (h *Handler) TelegramAuth(next http.Handler) http.Handler {

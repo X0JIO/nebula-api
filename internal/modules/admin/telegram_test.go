@@ -79,3 +79,22 @@ func TestTelegramClientSendsAlertToUniqueChats(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", calls)
 	}
 }
+
+func TestTelegramClientAddsChatAtRuntime(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client := NewTelegramClient("token", "", server.URL, time.Second)
+	client.AddChat(42)
+	client.AddChat(42)
+	if err := client.Send(context.Background(), "test"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}

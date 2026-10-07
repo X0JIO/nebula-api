@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,7 @@ var ErrTelegramUnauthorized = errors.New("telegram token is invalid or revoked")
 type TelegramClient struct {
 	token, baseURL, miniAppURL string
 	chatIDs                    []string
+	mu                         sync.RWMutex
 	client                     *http.Client
 }
 
@@ -72,7 +75,28 @@ func NewTelegramClient(token, chatID, baseURL string, timeout time.Duration, min
 	}
 	return &TelegramClient{token: strings.TrimSpace(token), chatIDs: chatIDs, baseURL: strings.TrimRight(baseURL, "/"), miniAppURL: appURL, client: &http.Client{Timeout: timeout, Transport: transport}}
 }
-func (c *TelegramClient) Configured() bool { return c != nil && c.token != "" && len(c.chatIDs) > 0 }
+func (c *TelegramClient) Configured() bool {
+	if c == nil || c.token == "" {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.chatIDs) > 0
+}
+func (c *TelegramClient) AddChat(chatID int64) {
+	if c == nil || chatID == 0 {
+		return
+	}
+	id := strconv.FormatInt(chatID, 10)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, existing := range c.chatIDs {
+		if existing == id {
+			return
+		}
+	}
+	c.chatIDs = append(c.chatIDs, id)
+}
 func (c *TelegramClient) Send(ctx context.Context, text string) error {
 	return c.SendAlert(ctx, notificationPayload{Message: text})
 }
@@ -81,7 +105,10 @@ func (c *TelegramClient) SendAlert(ctx context.Context, alert notificationPayloa
 		return errors.New("telegram is not configured")
 	}
 	var failures []error
-	for _, chatID := range c.chatIDs {
+	c.mu.RLock()
+	chatIDs := append([]string(nil), c.chatIDs...)
+	c.mu.RUnlock()
+	for _, chatID := range chatIDs {
 		if err := c.sendTo(ctx, chatID, formatAlert(alert), true); err != nil {
 			failures = append(failures, fmt.Errorf("chat %s: %w", chatID, err))
 		}
@@ -299,27 +326,36 @@ func (r *Repository) ScanIncidents(ctx context.Context) (int64, error) {
 }
 
 type AlertWorker struct {
-	repo     *Repository
-	telegram *TelegramClient
-	enabled  bool
-	interval time.Duration
-	logger   *zap.Logger
-	access   *TelegramAccess
+	repo       *Repository
+	telegram   *TelegramClient
+	enabled    bool
+	interval   time.Duration
+	logger     *zap.Logger
+	access     *TelegramAccess
+	autoEnroll bool
 }
 
-func NewAlertWorker(repo *Repository, t *TelegramClient, enabled bool, interval time.Duration, logger *zap.Logger, access ...*TelegramAccess) *AlertWorker {
+func NewAlertWorker(repo *Repository, t *TelegramClient, enabled bool, interval time.Duration, logger *zap.Logger, access *TelegramAccess, autoEnroll ...bool) *AlertWorker {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
-	w := &AlertWorker{repo: repo, telegram: t, enabled: enabled, interval: interval, logger: logger}
-	if len(access) > 0 {
-		w.access = access[0]
+	w := &AlertWorker{repo: repo, telegram: t, enabled: enabled, interval: interval, logger: logger, access: access}
+	if len(autoEnroll) > 0 {
+		w.autoEnroll = autoEnroll[0]
 	}
 	return w
 }
 func (w *AlertWorker) Run(ctx context.Context) {
 	if !w.enabled {
 		return
+	}
+	if users, err := w.repo.ListTelegramBotUsers(ctx); err != nil {
+		w.logger.Warn("failed to load Telegram users", zap.Error(err))
+	} else {
+		for _, user := range users {
+			w.access.AddUser(user.UserID)
+			w.telegram.AddChat(user.ChatID)
+		}
 	}
 	if err := w.telegram.configureMenu(ctx); err != nil {
 		w.logger.Warn("failed to configure Telegram menu", zap.Error(err))
@@ -372,6 +408,18 @@ func (w *AlertWorker) pollCommands(ctx context.Context) {
 				command = strings.Split(fields[0], "@")[0]
 			}
 			if !w.access.IsAdmin(update.Message.From.ID) {
+				if command == "/start" && w.autoEnroll {
+					user := TelegramBotUser{UserID: update.Message.From.ID, ChatID: update.Message.Chat.ID, Username: update.Message.From.Username, FirstName: update.Message.From.FirstName}
+					if err := w.repo.SaveTelegramBotUser(ctx, user); err != nil {
+						w.logger.Warn("failed to enroll Telegram user", zap.Error(err))
+						_ = w.telegram.sendTo(ctx, chatID, "Не удалось зарегистрировать пользователя. Повторите попытку позже.", false)
+						continue
+					}
+					w.access.AddUser(user.UserID)
+					w.telegram.AddChat(user.ChatID)
+					w.handleCommand(ctx, chatID, user.UserID, fields)
+					continue
+				}
 				if command == "/start" || command == "/id" {
 					text := fmt.Sprintf("Ваш Telegram ID: <code>%d</code>\n\nДоступ к управлению пока не выдан. Передайте этот ID администратору.", update.Message.From.ID)
 					if err := w.telegram.sendTo(ctx, chatID, text, false); err != nil {
