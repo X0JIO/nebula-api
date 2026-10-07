@@ -157,7 +157,9 @@ func telegramNetworkError(method string, err error) error {
 }
 
 func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramUpdate, error) {
-	body, _ := json.Marshal(map[string]any{"offset": offset, "timeout": 5, "allowed_updates": []string{"message"}})
+	// Short polling is more reliable on Windows hosts where VPN adapters and
+	// stateful firewalls frequently terminate Telegram long-poll connections.
+	body, _ := json.Marshal(map[string]any{"offset": offset, "timeout": 0, "allowed_updates": []string{"message"}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+url.PathEscape(c.token)+"/getUpdates", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -165,6 +167,7 @@ func (c *TelegramClient) updates(ctx context.Context, offset int64) ([]telegramU
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
+		c.client.CloseIdleConnections()
 		return nil, telegramNetworkError("getUpdates", err)
 	}
 	defer resp.Body.Close()
@@ -393,6 +396,14 @@ func (w *AlertWorker) pollCommands(ctx context.Context) {
 			case <-time.After(3 * time.Second):
 				continue
 			}
+		}
+		if len(updates) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
 		}
 		for _, update := range updates {
 			if update.UpdateID >= offset {
