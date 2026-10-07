@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -40,10 +42,23 @@ func main() {
 		return dialer.DialContext(ctx, "tcp4", address)
 	}}}
 	ctx := context.Background()
+	meReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/bot"+token+"/getMe", nil)
+	meResp, err := client.Do(meReq)
+	if err != nil {
+		fatal(safeNetworkError("getMe", err))
+	}
+	meResp.Body.Close()
+	if meResp.StatusCode == http.StatusUnauthorized {
+		fatal("Telegram getMe returned HTTP 401: token is invalid or revoked")
+	}
+	if meResp.StatusCode/100 != 2 {
+		fatal(fmt.Sprintf("Telegram getMe returned HTTP %d", meResp.StatusCode))
+	}
+	fmt.Println("Telegram token is valid; requesting recent updates...")
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/bot"+token+"/getUpdates", nil)
 	resp, err := client.Do(req)
 	if err != nil {
-		fatal("Telegram API is unreachable: check internet access, firewall or proxy settings")
+		fatal(safeNetworkError("getUpdates", err))
 	}
 	defer resp.Body.Close()
 	var updates updatesResponse
@@ -67,7 +82,7 @@ func main() {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err = client.Do(req)
 	if err != nil {
-		fatal("Telegram API is unreachable while sending the test message")
+		fatal(safeNetworkError("sendMessage", err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -76,3 +91,11 @@ func main() {
 	fmt.Printf("Telegram configured successfully. TELEGRAM_CHAT_ID=%s\n", chatID)
 }
 func fatal(message string) { fmt.Fprintln(os.Stderr, message); os.Exit(1) }
+
+func safeNetworkError(method string, err error) string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) && requestErr.Err != nil {
+		return fmt.Sprintf("Telegram %s failed: %v", method, requestErr.Err)
+	}
+	return fmt.Sprintf("Telegram %s failed: network error", method)
+}
