@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity, BadgeDollarSign, ChevronRight, CircleGauge, ClipboardCopy, CreditCard,
-  FileKey, Gauge, KeyRound, LogOut, Menu, Network, Play, Plus, RefreshCw,
+  Download, FileKey, Gauge, KeyRound, LogOut, Menu, Network, Play, Plus, RefreshCw,
   Search, Server, ShieldCheck, Users, X, Zap,
 } from "lucide-react";
 import "../styles.css";
@@ -975,10 +975,20 @@ function DiagnosticsPanel({ diagnostics, running, onRun }) {
   const passed = diagnostics.filter((item) => item.status === "passed").length;
   const failed = diagnostics.filter((item) => item.status === "failed").length;
   const complete = diagnostics.length > 0 && !running;
+  function downloadReport() {
+    const report = { checked_at: new Date().toISOString(), scope: "service-health", checks: diagnostics };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nebula-health-report.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   return h("section", { className: "panel diagnostics-panel" },
     h("div", { className: "section-head" },
       h("div", null, h("p", { className: "eyebrow" }, "One-click health check"), h("h2", null, "Автоматическая проверка системы"), h("p", { className: "section-note" }, "API, база, права администратора, VPN-доступы, статистика, billing и Xray проверяются одним безопасным сценарием.")),
       h("button", { type: "button", className: "icon-text", disabled: running, onClick: () => onRun().catch(() => {}) }, running ? h(RefreshCw, { className: "spin", size: 17 }) : h(Zap, { size: 17 }), running ? "Проверяем" : "Запустить всё"),
+      h("button", { type: "button", className: "ghost-dark icon-text", disabled: !complete, onClick: downloadReport }, h(Download, { size: 17 }), "Скачать отчёт"),
     ),
     h("div", { className: "diagnostic-summary" },
       h("div", null, h(CircleGauge, { size: 22 }), h("span", null, "Проверено"), h("strong", null, `${passed + failed}/${diagnostics.length || 11}`)),

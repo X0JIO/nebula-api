@@ -5,7 +5,10 @@ param(
     [string]$UserEmail = $env:SMOKE_USER_EMAIL,
     [SecureString]$UserPassword = $env:SMOKE_USER_PASSWORD,
     [int]$MaxDevices = 2,
-    [switch]$SkipXray
+    [switch]$SkipXray,
+    [string]$SocksProxy = "",
+    [string]$ExpectedExitIP = "",
+    [string]$PaymentID = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,11 +18,19 @@ if (-not $AdminEmail -or -not $AdminPassword) {
 }
 
 if (-not $UserEmail) {
-    $UserEmail = "smoke-vpn-user@example.com"
+    $UserEmail = "smoke-$([guid]::NewGuid().ToString('N'))@example.com"
 }
 
 if (-not $UserPassword) {
-    $UserPassword = "password123"
+    $UserPassword = ConvertTo-SecureString ([guid]::NewGuid().ToString('N')) -AsPlainText -Force
+}
+
+if ($MaxDevices -ne 2) { throw "This scenario requires MaxDevices=2." }
+
+function Read-Secret([SecureString]$Secret) {
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secret)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
 
 function Invoke-Json {
@@ -45,6 +56,7 @@ function Invoke-Json {
         Uri = "$BaseUrl$Path"
         Headers = $requestHeaders
         UseBasicParsing = $true
+        TimeoutSec = 30
     }
 
     if ($null -ne $Body) {
@@ -105,7 +117,7 @@ function Login {
         } `
         -Body @{
             email = $Email
-            password = $Password
+            password = (Read-Secret $Password)
         }
 }
 
@@ -129,11 +141,12 @@ try {
         -Path "/auth/register" `
         -Body @{
             email = $UserEmail
-            password = $UserPassword
+            password = (Read-Secret $UserPassword)
         } | Out-Null
     Write-Host "   Registered $UserEmail"
-} catch {
-    Write-Host "   Register skipped: user may already exist."
+    } catch {
+    if ($null -eq $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
+    Write-Host "   Existing test user."
 }
 
 Write-Host "4. User login..."
@@ -216,7 +229,62 @@ Write-Host "11. Admin dashboard..."
 $dashboard = Invoke-Json -Method "GET" -Path "/admin/vpn/dashboard" -Token $adminToken
 Write-Host "   Active=$($dashboard.active), devices=$($dashboard.active_devices), traffic=$($dashboard.traffic)"
 
-Write-Host ""
-Write-Host "Smoke test passed." -ForegroundColor Green
-Write-Host "Subscription token: $($device1.subscription_token)"
-Write-Host "Public subscription: $BaseUrl/subscription/$($device1.subscription_token)"
+function Read-Subscription {
+    return (Invoke-WebRequest -Uri "$BaseUrl/vpn/subscription" -Headers @{Authorization="Bearer $userToken"} -UseBasicParsing -TimeoutSec 30).Content
+}
+
+Write-Host "12. Revoke device and verify subscription..."
+Invoke-Json -Method POST -Path "/vpn/devices/$($device1.device_id)/revoke" -Token $userToken | Out-Null
+$afterRevoke = Read-Subscription
+$active = @(Invoke-Json -Method GET -Path /vpn/devices -Token $userToken)
+if (-not ($active | Where-Object { $_.id -eq $device1.device_id -and $_.revoked })) { throw "Device was not revoked." }
+if (@($afterRevoke -split "`n" | Where-Object { $_ -match '^vless://' }).Count -ne 1) { throw "Revoked config still appears in subscription." }
+
+Write-Host "13. Delete device..."
+Invoke-Json -Method DELETE -Path "/vpn/devices/$($device1.device_id)" -Token $userToken | Out-Null
+$devices = @(Invoke-Json -Method GET -Path /vpn/devices -Token $userToken)
+if ($devices | Where-Object { $_.id -eq $device1.device_id }) { throw "Deleted device still exists." }
+
+if ($SocksProxy) {
+    Write-Host "14. Internet through VPN and usage collection..."
+    Write-Host "Import the SECOND device config into the client used by SocksProxy:"
+    Write-Host $device2.config
+    Read-Host "Connect the client, then press Enter" | Out-Null
+    $before = Invoke-Json -Method GET -Path "/admin/users/$($user.id)/vpn-connection" -Token $adminToken
+    $exitIP = & curl.exe --fail --silent --show-error --max-time 30 --proxy $SocksProxy https://api.ipify.org
+    if ($LASTEXITCODE -ne 0) { throw "VPN HTTPS/DNS request failed." }
+    if ($ExpectedExitIP -and $exitIP.Trim() -ne $ExpectedExitIP) { throw "Unexpected VPN exit IP." }
+    & curl.exe --fail --silent --show-error --max-time 60 --proxy $SocksProxy --output NUL 'https://speed.cloudflare.com/__down?bytes=1048576'
+    if ($LASTEXITCODE -ne 0) { throw "VPN download failed." }
+    $deadline = (Get-Date).AddSeconds(120)
+    do {
+        Start-Sleep -Seconds 3
+        $after = Invoke-Json -Method GET -Path "/admin/users/$($user.id)/vpn-connection" -Token $adminToken
+    } while ([long]$after.stats.traffic -le [long]$before.stats.traffic -and (Get-Date) -lt $deadline)
+    if ($after.stats.error -or [long]$after.stats.traffic -le [long]$before.stats.traffic) { throw "VPN usage did not increase." }
+} else { Write-Host "14. External device/internet/traffic: NOT TESTED (provide -SocksProxy)." -ForegroundColor Yellow }
+
+Write-Host "15. Pause, resume and expiry..."
+Invoke-Json -Method POST -Path "/admin/users/$($user.id)/vpn-access/pause" -Token $adminToken | Out-Null
+Invoke-ExpectFailure -Method POST -Path /vpn/provision -Token $userToken -ExpectedStatus 403 -Body @{protocol='vless';name='blocked';platform='windows'}
+Invoke-Json -Method POST -Path "/admin/users/$($user.id)/vpn-access/resume" -Token $adminToken | Out-Null
+Invoke-Json -Method PUT -Path "/admin/users/$($user.id)/vpn-access" -Token $adminToken -Body @{plan='pro';status='active';max_devices=2;expires_at=(Get-Date).ToUniversalTime().AddMinutes(-1).ToString('o')} | Out-Null
+Invoke-ExpectFailure -Method POST -Path /vpn/provision -Token $userToken -ExpectedStatus 403 -Body @{protocol='vless';name='expired';platform='windows'}
+Invoke-Json -Method POST -Path "/admin/users/$($user.id)/vpn-access/cancel" -Token $adminToken | Out-Null
+Invoke-ExpectFailure -Method POST -Path /vpn/provision -Token $userToken -ExpectedStatus 403 -Body @{protocol='vless';name='cancelled';platform='windows'}
+
+if ($PaymentID) {
+    Write-Host "16. YooKassa provider verification and duplicate webhook..."
+    $payment = Invoke-Json -Method GET -Path "/admin/billing/payments/$PaymentID/verify" -Token $adminToken
+    if (-not $payment.paid -or $payment.status -ne 'succeeded') { throw "Payment is not confirmed by provider." }
+    $payload = @{type='notification';event='payment.succeeded';object=@{id=$PaymentID}}
+    Invoke-Json -Method POST -Path /billing/webhooks/yookassa -Body $payload | Out-Null
+    $paidUser = $payment.metadata.user_id
+    if (-not $paidUser) { throw "Payment has no user_id metadata." }
+    $first = Invoke-Json -Method GET -Path "/admin/users/$paidUser/vpn-connection" -Token $adminToken
+    Invoke-Json -Method POST -Path /billing/webhooks/yookassa -Body $payload | Out-Null
+    $second = Invoke-Json -Method GET -Path "/admin/users/$paidUser/vpn-connection" -Token $adminToken
+    if ($second.entitlement.status -ne 'active' -or $first.entitlement.expires_at -ne $second.entitlement.expires_at) { throw "Payment activation/idempotency failed." }
+} else { Write-Host "16. YooKassa real payment: NOT TESTED (provide -PaymentID from test shop)." -ForegroundColor Yellow }
+
+Write-Host "API lifecycle checks passed. Optional checks marked NOT TESTED require a separate run." -ForegroundColor Green

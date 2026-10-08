@@ -26,6 +26,9 @@ test:
 smoke:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1
 
+smoke-vpn:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-vpn.ps1
+
 up:
 	docker compose up -d
 

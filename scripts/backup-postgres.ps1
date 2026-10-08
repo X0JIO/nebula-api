@@ -16,7 +16,11 @@ $containerDump = "/tmp/$Database-$timestamp.dump"
 Write-Host "Creating backup: $output"
 
 docker exec $Container pg_dump -U $User -d $Database -Fc -f $containerDump
+if ($LASTEXITCODE -ne 0) { throw "pg_dump failed." }
 docker cp "${Container}:$containerDump" $output
+if ($LASTEXITCODE -ne 0) { throw "Backup copy failed." }
+if (-not (Test-Path -LiteralPath $output) -or (Get-Item -LiteralPath $output).Length -eq 0) { throw "Backup is empty." }
 docker exec $Container rm -f $containerDump
+if ($LASTEXITCODE -ne 0) { throw "Backup temporary file cleanup failed." }
 
 Write-Host "Backup created: $output"
