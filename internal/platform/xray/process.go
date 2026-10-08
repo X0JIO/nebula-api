@@ -7,7 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 )
+
+type nativeProcessManager struct {
+	binaryPath string
+	configPath string
+	workingDir string
+	cmd        *exec.Cmd
+	done       chan error
+	mu         sync.RWMutex
+}
 
 type ProcessManager interface {
 	Start(ctx context.Context) error
@@ -33,14 +43,14 @@ func NewProcessManager(
 	workingDir string,
 ) ProcessManager {
 
-	return &WindowsProcessManager{
+	return &nativeProcessManager{
 		binaryPath: binaryPath,
 		configPath: configPath,
 		workingDir: workingDir,
 	}
 }
 
-func (p *WindowsProcessManager) Start(
+func (p *nativeProcessManager) Start(
 	_ context.Context,
 ) error {
 
@@ -101,7 +111,7 @@ func (p *WindowsProcessManager) Start(
 	return nil
 }
 
-func (p *WindowsProcessManager) Stop(
+func (p *nativeProcessManager) Stop(
 	ctx context.Context,
 ) error {
 
@@ -134,7 +144,7 @@ func (p *WindowsProcessManager) Stop(
 	}
 }
 
-func (p *WindowsProcessManager) Restart(
+func (p *nativeProcessManager) Restart(
 	ctx context.Context,
 ) error {
 
@@ -145,7 +155,7 @@ func (p *WindowsProcessManager) Restart(
 	return p.Start(ctx)
 }
 
-func (p *WindowsProcessManager) Running() bool {
+func (p *nativeProcessManager) Running() bool {
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -153,7 +163,7 @@ func (p *WindowsProcessManager) Running() bool {
 	return p.cmd != nil
 }
 
-func (p *WindowsProcessManager) PID() int {
+func (p *nativeProcessManager) PID() int {
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -165,7 +175,7 @@ func (p *WindowsProcessManager) PID() int {
 	return p.cmd.Process.Pid
 }
 
-func (p *WindowsProcessManager) Status() Status {
+func (p *nativeProcessManager) Status() Status {
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -182,7 +192,7 @@ func (p *WindowsProcessManager) Status() Status {
 	return p.detectExternalProcess()
 }
 
-func (p *WindowsProcessManager) Version(
+func (p *nativeProcessManager) Version(
 	ctx context.Context,
 ) (string, error) {
 
@@ -203,7 +213,7 @@ func (p *WindowsProcessManager) Version(
 	), nil
 }
 
-func (p *WindowsProcessManager) Validate(ctx context.Context) error {
+func (p *nativeProcessManager) Validate(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, p.binaryPath, "run", "-test", "-config", p.configPath)
 	if p.workingDir != "" {
 		cmd.Dir = p.workingDir

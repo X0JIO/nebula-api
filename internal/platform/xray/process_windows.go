@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func (p *WindowsProcessManager) detectExternalProcess() Status {
+func (p *nativeProcessManager) detectExternalProcess() Status {
 
 	out, err := exec.Command(
 		"tasklist",
